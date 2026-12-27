@@ -1,0 +1,5 @@
+# Some USB adapters do not tell Linux that the disk has a memory of its own. Then
+# Linux never asks the disk to empty it, and a power cut can damage what the disk
+# has already called saved. Listed here are only adapters that were measured to
+# obey (tools/truth.py): with others, asking could make every save fail.
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", SUBSYSTEMS=="usb", ATTRS{idVendor}=="13fd", ATTRS{idProduct}=="0840", RUN+="/bin/sh -c 'for c in /sys/block/%k/device/scsi_disk/*/cache_type; do echo temporary write back > $$c; done'"

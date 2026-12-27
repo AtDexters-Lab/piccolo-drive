@@ -1,0 +1,24 @@
+[Unit]
+Description=Piccolo Drive: shows the hard disk to everybody who has its link
+# Starts when the disk is there and stops before it goes.
+BindsTo=disk.mount
+After=disk.mount network.target
+StartLimitIntervalSec=0
+
+[Service]
+# All about the disk, its name, link and keys too, is on the disk itself.
+ExecStart=/usr/local/bin/piccolo-share -dir /disk -anywhere -listen 0.0.0.0:7443 -link /run/piccolo/link \
+	-app https://github.com/AtDexters-Lab/piccolo-drive/releases/latest/download/PiccoloDrive.zip
+# The link is a key, so only root may read it.
+RuntimeDirectory=piccolo
+RuntimeDirectoryMode=0700
+Environment=GOMEMLIMIT=500MiB
+MemoryMax=750M
+Restart=always
+RestartSec=2
+# A disk without keys is not ours.
+RestartPreventExitStatus=78
+TimeoutStopSec=20
+
+[Install]
+WantedBy=disk.mount

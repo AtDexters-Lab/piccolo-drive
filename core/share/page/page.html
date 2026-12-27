@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{name}}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#e4e7df" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12171a" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{name}}">
+<meta property="og:description" content="Open it to browse the folders and play the films.">
+{{card}}
+<link rel="icon" href="{{a}}/icon.svg" type="image/svg+xml">
+<link rel="preload" href="{{a}}/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{a}}/page.css">
+<script src="{{a}}/direct.js" defer></script>
+<script src="{{a}}/page.js" defer></script>
+</head>
+<body>
+
+<svg class="defs" aria-hidden="true">
+<defs>
+  <symbol id="i-mark" viewBox="95 45 218 310"><path transform="translate(95 -45)" fill="currentColor" d="M18.0706 399C12.8328 399 8.51153 397.297 5.10692 393.89C1.70231 390.483 0 386.159 0 380.917V198.91C0.261894 178.469 5.10692 159.993 14.5351 143.483C24.2251 126.972 37.1888 114 53.4262 104.566C69.6636 95.1311 87.9961 90.4138 108.424 90.4138C129.113 90.4138 147.577 95.2621 163.814 104.959C180.313 114.393 193.277 127.366 202.705 143.876C212.395 160.124 217.24 178.731 217.24 199.697C217.24 220.4 212.657 239.007 203.491 255.517C194.587 272.028 182.409 285 166.957 294.435C151.505 303.869 134.089 308.586 114.709 308.586C98.2099 308.586 83.282 305.179 69.9255 298.366C65.3253 296.019 60.9736 293.392 56.8705 290.486C49.1441 285.013 36.1412 290.03 36.1412 299.498V380.917C36.1412 386.159 34.4389 390.483 31.0343 393.89C27.8916 397.297 23.5704 399 18.0706 399ZM108.424 276.352C122.304 276.352 134.744 273.076 145.743 266.524C157.005 259.71 165.778 250.538 172.064 239.007C178.611 227.214 181.885 214.11 181.885 199.697C181.885 185.021 178.611 171.917 172.064 160.386C165.778 148.593 157.005 139.421 145.743 132.869C134.744 126.055 122.304 122.648 108.424 122.648C94.5434 122.648 81.9725 126.055 70.7111 132.869C59.7116 139.683 51.0692 148.855 44.7837 160.386C38.4983 171.917 35.3556 185.021 35.3556 199.697C35.3556 214.11 38.4983 227.214 44.7837 239.007C51.0692 250.538 59.7116 259.71 70.7111 266.524C81.9725 273.076 94.5434 276.352 108.424 276.352Z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19.500 12h-15M11 5.500L4.500 12l6.500 6.500"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.500 5.500L8 12l6.500 6.500"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.500 5.500L16 12l-6.500 6.500"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4.500" y="4.500" width="6" height="6" rx="1.400"/><rect x="13.500" y="4.500" width="6" height="6" rx="1.400"/><rect x="4.500" y="13.500" width="6" height="6" rx="1.400"/><rect x="13.500" y="13.500" width="6" height="6" rx="1.400"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4.500 7h.01M4.500 12h.01M4.500 17h.01M9 7h11M9 12h11M9 17h11"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11.200v4.600M12 8.200v.01"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.900.3l2.800-2.800a4 4 0 0 0-5.700-5.700l-1.300 1.300M14 10a4 4 0 0 0-5.900-.3l-2.800 2.800a4 4 0 0 0 5.700 5.700l1.300-1.300"/></symbol>
+  <symbol id="i-get" viewBox="0 0 24 24"><path d="M12 4.500v11M7 11l5 5 5-5M5 19.500h14"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="11.500" rx="2"/><path d="M9 20h6M12 16.500V20"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+  <symbol id="i-bin" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.800h4V7M7 7l.8 12.200h8.400L17 7"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 5v14M4.500 15.500L8 19l3.500-3.500M13.500 7H20M13.500 12h5M13.500 17h3"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4.500 9V4.500H9M19.500 9V4.500H15M4.500 15v4.500H9M19.500 15v4.500H15"/></symbol>
+  <symbol id="i-loud" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a7.500 7.500 0 0 1 0 11"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5"/></symbol>
+  <symbol id="i-disk" viewBox="0 0 24 24"><rect x="5" y="3.500" width="14" height="17" rx="2.600"/><path d="M8.500 16.800h3"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="12" cy="5.500" r="1.700"/><circle cx="12" cy="12" r="1.700"/><circle cx="12" cy="18.500" r="1.700"/></g></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 5.200v13.600a.8.8 0 0 0 1.200.7l11-6.800a.8.8 0 0 0 0-1.400l-11-6.800A.8.8 0 0 0 8 5.200z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 5h3.400v14H7zM13.600 5H17v14h-3.400z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><g stroke="none"><path fill="var(--fold2)" d="M2.500 6.700A2.200 2.200 0 0 1 4.700 4.500h4.200c.6 0 1.200.2 1.600.7L11.800 6.600h7.500a2.200 2.200 0 0 1 2.200 2.200V12h-19z"/><path fill="var(--fold1)" d="M2.500 9.700h19v7.600a2.200 2.200 0 0 1-2.200 2.200H4.700a2.200 2.200 0 0 1-2.200-2.200z"/></g></symbol>
+  </defs>
+</svg>
+
+<div class="app" id="app">
+  <div class="shell" id="shell">
+
+    <header class="top">
+      <div class="brand"><svg><use href="#i-mark"/></svg><span>Piccolo Drive</span></div>
+      <button class="icon phone" id="up" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+      <div class="where phone"><h1 id="phonetitle">{{name}}</h1><p><i class="lamp"></i><span class="state"></span></p></div>
+      <div class="search" id="search"><button class="icon phone" id="searchshut" aria-label="Close search"><svg><use href="#i-back"/></svg></button><svg class="glass"><use href="#i-search"/></svg><input id="find" type="search" aria-label="Search this disk" autocomplete="off" spellcheck="false"></div>
+      <ul class="faces" id="faces" aria-label="Here now"></ul>
+      <button class="soft wide" id="share"><svg><use href="#i-link"/></svg>Copy link</button>
+      <button class="icon phone" id="searchopen" aria-label="Search"><svg><use href="#i-search"/></svg></button>
+      <button class="icon phone" id="more" aria-label="More"><svg><use href="#i-dots"/></svg></button>
+    </header>
+
+    <nav class="side" aria-label="Disks">
+      <button class="solid" id="add"><svg><use href="#i-plus"/></svg>Add files</button>
+      <div class="tree" id="tree"></div>
+      <div class="room"><div class="meter"><i id="meter"></i></div><p id="used"></p></div>
+      <button class="soft" id="finder"><svg><use href="#i-screen"/></svg><span></span></button>
+    </nav>
+
+    <main class="sheet" id="sheet">
+      <div class="head">
+        <nav class="path" id="path" aria-label="Where you are"></nav>
+        <div class="tools">
+          <button class="quiet" id="sort"><svg><use href="#i-sort"/></svg><span id="sortname"></span></button>
+          <span class="pair" role="group" aria-label="View"><button data-view="list" aria-label="List"><svg><use href="#i-list"/></svg></button><button data-view="grid" aria-label="Tiles"><svg><use href="#i-grid"/></svg></button></span>
+          <button class="icon" id="info" aria-label="Details" aria-pressed="false"><svg><use href="#i-info"/></svg></button>
+        </div>
+      </div>
+      <p class="notice" id="notice" role="status" hidden></p>
+      <div class="cols" id="cols"></div>
+      <div class="items grid" id="items" role="listbox" tabindex="0" aria-label="Files"><i class="ghost"></i><i class="ghost"></i><i class="ghost"></i><i class="ghost"></i><i class="ghost"></i><i class="ghost"></i></div>
+    </main>
+
+    <aside class="details" id="details" aria-label="Details" hidden></aside>
+  </div>
+
+  <button class="fab" id="fab" aria-label="Add files"><svg><use href="#i-plus"/></svg></button>
+  <input id="pick" type="file" multiple hidden>
+  <div class="drop" id="drop" hidden></div>
+
+  <section class="view" id="view" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="vname" hidden>
+    <header>
+      <button class="icon" id="vback" aria-label="Back to the files"><svg><use href="#i-back"/></svg></button>
+      <div class="vtitle"><h2 id="vname"></h2><p id="vfacts"></p></div>
+      <button class="soft wide" id="vfinder"><svg><use href="#i-screen"/></svg><span></span></button>
+      <button class="soft" id="vget"><svg><use href="#i-get"/></svg><span class="wide">Download</span></button>
+    </header>
+    <div class="stage" id="stage"></div>
+    <button class="bigplay" id="bigplay" aria-label="Play" hidden><svg><use href="#i-play"/></svg></button>
+    <button class="icon step" id="vprev" aria-label="Previous file"><svg><use href="#i-left"/></svg></button>
+    <button class="icon step" id="vnext" aria-label="Next file"><svg><use href="#i-right"/></svg></button>
+    <footer class="player" id="player" hidden>
+      <button class="icon" id="pp" aria-label="Play"><svg><use href="#i-play"/></svg></button>
+      <span class="tc" id="tc"></span>
+      <div class="rail" id="rail" role="slider" tabindex="0" aria-label="Position"><div class="cells" id="cells"></div><i class="head2" id="playhead"></i><div class="peek" id="peek" hidden><span></span></div></div>
+      <span class="tc end" id="tcend"></span>
+      <button class="icon" id="mute" aria-label="Sound"><svg><use href="#i-loud"/></svg></button>
+      <button class="icon" id="full" aria-label="Full screen"><svg><use href="#i-full"/></svg></button>
+    </footer>
+  </section>
+
+  <section class="tray" id="tray" aria-label="Files being added" hidden></section>
+  <div class="menu" id="menu" role="menu" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="over" id="over" hidden><div class="box" id="box" role="dialog" aria-modal="true" aria-labelledby="boxname"></div></div>
+</div>
+
+<noscript><p class="notice">This page needs JavaScript to show the disk.</p></noscript>
+<script type="application/json" id="data">{{data}}</script>
+</body>
+</html>

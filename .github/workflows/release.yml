@@ -1,0 +1,30 @@
+name: Tagged Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.0'
+      - name: The tag names the version in the source
+        run: test "v$(cat cmd/piccolo/version.txt)" = "$GITHUB_REF_NAME"
+      - name: Build everything
+        run: ./build.sh out
+      - name: The generated files in the source are up to date
+        run: git diff --exit-code
+      - name: Publish the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp .github/release.md out/notes.md
+          printf '\nSHA-256 of `Piccolo Drive.exe`: `%s`\n' "$(sha256sum 'out/Piccolo Drive.exe' | cut -c1-64)" >> out/notes.md
+          gh release create "$GITHUB_REF_NAME" out/PiccoloDrive.zip --title "Piccolo Drive ${GITHUB_REF_NAME#v}" --notes-file out/notes.md

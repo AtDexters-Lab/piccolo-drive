@@ -1,0 +1,13 @@
+[Unit]
+Description=The hard disk that Piccolo Drive shares
+
+[Mount]
+What=/dev/disk/by-label/piccolo
+Where=/disk
+Type=btrfs
+Options=noatime,nosuid,nodev,noexec
+
+[Install]
+# Mounted for as long as the disk is plugged in. With WantedBy= systemd would try
+# only at the moment it appears, too early after a cable with a loose contact.
+UpheldBy=dev-disk-by\x2dlabel-piccolo.device

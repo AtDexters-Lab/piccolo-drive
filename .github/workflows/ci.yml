@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.0'
+      - name: Format and vet
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          GOOS=windows CGO_ENABLED=0 go vet ./core/wire ./core/ranges ./core/link ./core/direct ./core/share ./internal/... ./cmd/piccolo ./cmd/piccolo-drive ./cmd/driveprobe
+      - name: Build everything
+        run: ./build.sh out
+      - name: The generated files in the source are up to date
+        run: git diff --exit-code
+
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - ./core/link -run '^Test[A-M]'
+          - ./core/link -run '^Test[N-Z]'
+          - ./core/direct
+          - ./cmd/piccolo-share
+          - ./core/share ./core/remote ./core/wire ./core/ranges ./internal/...
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.0'
+      - name: Let the tests make networks of their own
+        run: sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: go test -count=1 -timeout 20m ${{ matrix.part }}
