@@ -44,6 +44,7 @@ type box struct {
 	log   []string                                       // what was asked of it
 	after atomic.Pointer[func(string)]                   // called when it has done something, before it answers
 	lose  atomic.Pointer[func(method, path string) bool] // says which requests never get to it
+	list  atomic.Pointer[func(from, dir string)]         // called when it has made a list for a computer, before it answers
 }
 
 type status struct {
@@ -114,6 +115,15 @@ func (b *box) cut(on bool) {
 
 func (b *box) logged(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f := b.list.Load(); f != nil && r.URL.Path == "/v1/dir" {
+			x := httptest.NewRecorder()
+			h.ServeHTTP(x, r)
+			(*f)(r.Header.Get(wire.HeaderDevice), r.URL.Query().Get("p"))
+			maps.Copy(w.Header(), x.Header())
+			w.WriteHeader(x.Code)
+			w.Write(x.Body.Bytes())
+			return
+		}
 		if r.URL.Path == "/v1/changes" || r.URL.Path == "/v1/dir" || r.URL.Path == "/v1/file" {
 			h.ServeHTTP(w, r)
 			return
@@ -1155,7 +1165,10 @@ func TestManySmallFiles(t *testing.T) {
 	if err := d.Mkdir(bg(t), "/Stills"); err != nil {
 		t.Fatal(err)
 	}
-	const n = 2000
+	n := 2000
+	if runtime.GOOS == "windows" {
+		n = 500 // it looks for viruses in each of them, also in those of the stand-in for the box
+	}
 	start := time.Now()
 	for i := range n {
 		save(t, d, fmt.Sprintf("/Stills/%04d.jpg", i), fmt.Appendf(nil, "picture %d", i))
@@ -1166,14 +1179,14 @@ func TestManySmallFiles(t *testing.T) {
 	until(t, "the cut to arrive", func() bool { _, err := os.Stat(filepath.Join(b.dir, "cut.aep")); return err == nil })
 	sent(t, d)
 	t.Logf("saved here in %v, on the box after %v, at most %d requests at a time", here, time.Since(start), most.Load())
-	if most.Load() > 30 {
+	if most.Load() > 60 {
 		t.Errorf("%d requests at a time", most.Load())
 	}
 	all, err := os.ReadDir(filepath.Join(b.dir, "Stills"))
 	if err != nil || len(all) != n {
 		t.Fatalf("%d files arrived (%v)", len(all), err)
 	}
-	for _, i := range []int{0, 777, n - 1} {
+	for _, i := range []int{0, n / 3, n - 1} {
 		b.same(fmt.Sprintf("Stills/%04d.jpg", i), fmt.Appendf(nil, "picture %d", i))
 	}
 }

@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -35,6 +36,44 @@ func get(l *Straight, path string) (string, error) {
 	defer r.Body.Close()
 	b, err := io.ReadAll(r.Body)
 	return string(b), err
+}
+
+// TestPacked is about long lists: the box sends them compressed, as on a usual
+// connection. Parts of a file come as they are.
+func TestPacked(t *testing.T) {
+	list := strings.Repeat("frame_00001.tif ", 20000)
+	w := newWorld()
+	h, _ := begin(t, w, "H-A", "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept-Encoding") != "gzip" {
+			io.WriteString(w, "as it is")
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		z := gzip.NewWriter(w)
+		io.WriteString(z, list)
+		z.Close()
+	}))
+	time.Sleep(60 * time.Millisecond)
+	l, err := app(h, w.add("H-A", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if s, err := get(l, "list"); err != nil || s != list {
+		t.Errorf("%d letters instead of %d: %v", len(s), len(list), err)
+	}
+	for _, x := range []struct{ head, value, want string }{{"Range", "bytes=0-7", "as it is"}, {"Accept-Encoding", "gzip", "\x1f\x8b"}} {
+		q, _ := http.NewRequest("GET", "https://box/list", nil)
+		q.Header.Set(x.head, x.value)
+		r, err := l.RoundTrip(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, err := io.ReadAll(r.Body); err != nil || !strings.HasPrefix(string(b), x.want) {
+			t.Errorf("with %s: %.20q (%v)", x.head, b, err)
+		}
+		r.Body.Close()
+	}
 }
 
 // TestAppEveryNetwork is TestEveryNetwork for our app, which also tries many

@@ -42,7 +42,7 @@ type Outbox struct {
 	opens  map[*open]struct{}
 	slots  chan struct{} // for the parts that are going out right now
 	asks   chan struct{} // for the files the box is being told or asked about
-	ends   chan struct{} // for the files the box is completing, which can take it a while
+	ends   chan struct{} // for the files the box is completing; its disk makes them safe together, so more take hardly longer
 	disk   chan struct{} // for the files this computer's disk is making safe; each of them holds a thread
 	wg     sync.WaitGroup
 	up     meter
@@ -191,7 +191,7 @@ func OpenOutbox(ctx context.Context, r *Remote, t *Tree, c *Cache, dir, me, run 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	o := &Outbox{r: r, t: t, c: c, dir: dir, me: me, run: run, ctx: ctx, drafts: map[string]*Draft{}, opens: map[*open]struct{}{}, seen: map[string]*File{}, sides: map[string]*side{}, learnt: map[string]bool{}, slots: make(chan struct{}, 8), asks: make(chan struct{}, 8), ends: make(chan struct{}, 8), disk: make(chan struct{}, 8), more: make(chan struct{}, 1)}
+	o := &Outbox{r: r, t: t, c: c, dir: dir, me: me, run: run, ctx: ctx, drafts: map[string]*Draft{}, opens: map[*open]struct{}{}, seen: map[string]*File{}, sides: map[string]*side{}, learnt: map[string]bool{}, slots: make(chan struct{}, 8), asks: make(chan struct{}, 8), ends: make(chan struct{}, 32), disk: make(chan struct{}, 8), more: make(chan struct{}, 1)}
 	o.count.Store(time.Now().UnixNano()) // higher than before this computer was restarted
 	go func() {
 		for {

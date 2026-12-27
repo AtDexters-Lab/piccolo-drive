@@ -2,6 +2,7 @@ package direct
 
 import (
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -78,6 +79,12 @@ func (q *asker) RoundTrip(r *http.Request) (*http.Response, error) {
 			h[k] = strings.Join(v, ", ")
 		}
 	}
+	// Go does this on its own connections: the list of a long folder gets a lot
+	// shorter.
+	packed := r.Header.Get("Accept-Encoding") == "" && r.Header.Get("Range") == "" && r.Method != "HEAD"
+	if packed {
+		h["Accept-Encoding"] = "gzip"
+	}
 	ctx := r.Context()
 	stop := context.AfterFunc(ctx, func() { x.end(ctx.Err()) })
 	b, err := json.Marshal(question{ID: x.id, Method: r.Method, Path: r.URL.RequestURI(), Header: h, Size: max(0, r.ContentLength)})
@@ -111,7 +118,26 @@ func (q *asker) RoundTrip(r *http.Request) (*http.Response, error) {
 	if n, err := strconv.ParseInt(a.Header.Get("Content-Length"), 10, 64); err == nil {
 		a.ContentLength = n
 	}
+	if packed && a.Header.Get("Content-Encoding") == "gzip" {
+		a.Header.Del("Content-Encoding")
+		a.Header.Del("Content-Length")
+		a.ContentLength, a.Uncompressed, a.Body = -1, true, &unpacked{ReadCloser: a.Body}
+	}
 	return a, nil
+}
+
+type unpacked struct {
+	io.ReadCloser
+	z *gzip.Reader
+}
+
+func (u *unpacked) Read(b []byte) (n int, err error) {
+	if u.z == nil {
+		if u.z, err = gzip.NewReader(u.ReadCloser); err != nil {
+			return 0, err
+		}
+	}
+	return u.z.Read(b)
 }
 
 // bring sends what belongs to a question. The answer can come before all of it

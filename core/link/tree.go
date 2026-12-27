@@ -38,19 +38,26 @@ type Tree struct {
 }
 
 type folder struct {
-	path   string
-	ents   []wire.Entry
-	index  map[string]int // folded name to position in ents
-	at     time.Time
-	asked  time.Time // when the box last told us what is in it
-	used   time.Time
-	stale  bool
-	edited time.Time // when we last changed something in it ourselves
-	told   time.Time // when the box last said that it has changed
-	known  bool
-	loader chan struct{}
-	err    error
+	path    string
+	ents    []wire.Entry
+	index   map[string]int // folded name to position in ents
+	at      time.Time
+	asked   time.Time // when the box last told us what is in it
+	used    time.Time
+	stale   bool
+	edited  time.Time // when we last changed something in it ourselves
+	put     time.Time // when that was something new
+	told    time.Time // when the box last said that it has changed
+	known   bool
+	loader  chan struct{}
+	err     error
+	since   map[string]*wire.Entry // what we have changed since the loader began, see amended
+	paid    time.Time              // until when the lists we got so far keep it from asking again
+	resting bool                   // it asks again when that is over
 }
+
+// inUse reports whether a window may still show the folder.
+func (f *folder) inUse() bool { return time.Since(f.used) < 10*time.Minute }
 
 func NewTree(r *Remote) *Tree {
 	return &Tree{r: r, dirs: map[string]*folder{}, gone: map[string]bool{}, vacant: map[string]*vacated{}}
@@ -123,6 +130,13 @@ func (t *Tree) listen(ctx context.Context) {
 			// The box answers what we ask next only when something has changed.
 			if _, err = t.r.Hello(ctx); err == nil {
 				t.setLive(true)
+				t.mu.Lock()
+				for _, f := range t.dirs {
+					if f.stale && f.inUse() {
+						t.askLocked(ctx, f) // that was not possible until now
+					}
+				}
+				t.mu.Unlock()
 			}
 		}
 		if err == nil {
@@ -145,11 +159,10 @@ func (t *Tree) listen(ctx context.Context) {
 		if c.Free > 0 {
 			t.hello.Free = c.Free
 		}
-		var again []string
 		mark := func(f *folder) {
 			f.stale, f.told = true, time.Now()
-			if time.Since(f.used) < 10*time.Minute {
-				again = append(again, f.path)
+			if f.inUse() {
+				t.askLocked(ctx, f) // also tells File Explorer when it is there
 			}
 		}
 		if c.Reset {
@@ -172,9 +185,6 @@ func (t *Tree) listen(ctx context.Context) {
 				t.hello.Lookup = n.Lookup
 				t.mu.Unlock()
 			}
-		}
-		for _, d := range again {
-			go t.Dir(ctx, d) // also tells File Explorer when it is there
 		}
 	}
 }
@@ -229,16 +239,15 @@ func (t *Tree) folder(ctx context.Context, p string) (*folder, error) {
 		f.used = time.Now()
 		fresh := f.known && !f.stale && (t.live || time.Since(f.at) < 3*time.Second)
 		if fresh || f.known && !t.live {
-			if t.live && f.loader == nil && time.Since(f.asked) > renewal {
-				f.loader = make(chan struct{})
-				go t.load(context.WithoutCancel(ctx), f)
+			if t.live && time.Since(f.asked) > renewal {
+				t.askLocked(ctx, f)
 			}
 			t.mu.Unlock()
 			return f, nil // without the box, what we know is the best we have
 		}
-		if f.loader == nil {
-			f.loader = make(chan struct{})
-			go t.load(context.WithoutCancel(ctx), f)
+		if !t.askLocked(ctx, f) {
+			t.mu.Unlock()
+			return f, nil // we have asked a moment ago, and soon will again
 		}
 		wait := f.loader
 		known := f.known
@@ -270,49 +279,105 @@ func (t *Tree) folder(ctx context.Context, p string) (*folder, error) {
 // box only tells us what the owner does there if we have asked lately.
 const renewal = 4 * time.Minute
 
+// askLocked asks the box what is in a folder, and says whether that is under
+// way. Somebody who copies a thousand files into it changes it a thousand times,
+// and a box with a small processor needs a tenth of a second to list them all.
+// So with every list the folder uses up some time, the more the longer the list
+// is. When it is a second ahead it rests, and asks again after that.
+func (t *Tree) askLocked(ctx context.Context, f *folder) bool {
+	if f.loader != nil {
+		return true
+	}
+	if rest := time.Until(f.paid.Add(-time.Second)); f.known && rest > 0 {
+		if !f.resting {
+			f.resting = true
+			time.AfterFunc(rest, func() {
+				t.mu.Lock()
+				defer t.mu.Unlock()
+				f.resting = false
+				t.againLocked(ctx, f)
+			})
+		}
+		return false
+	}
+	f.loader, f.since = make(chan struct{}), nil
+	go t.load(context.WithoutCancel(ctx), f)
+	return true
+}
+
+// againLocked asks once more if something has changed since we last did.
+func (t *Tree) againLocked(ctx context.Context, f *folder) {
+	if f.stale && t.live && t.dirs[fold(f.path)] == f {
+		t.askLocked(ctx, f)
+	}
+}
+
 func (t *Tree) load(ctx context.Context, f *folder) {
 	var tell func()
-	for {
-		began := time.Now()
-		t.mu.Lock()
-		f.stale = false
-		t.mu.Unlock()
-		ls, err := t.r.Dir(ctx, f.path, false)
-		t.mu.Lock()
-		if err == nil && f.edited.After(began) {
-			t.mu.Unlock()
-			continue // the answer may be older than what we changed since
+	began := time.Now()
+	t.mu.Lock()
+	f.stale = false
+	t.mu.Unlock()
+	ls, err := t.r.Dir(ctx, f.path, false)
+	t.mu.Lock()
+	f.err = err
+	good := err == nil && len(ls) == 1
+	if good {
+		f.asked = began
+		if f.paid.Before(began) {
+			f.paid = began
 		}
-		f.err = err
-		if err == nil && len(ls) == 1 {
-			f.asked = began
-			tell = t.putLocked(f, ls[0].Entries)
-		} else {
-			f.stale = true
-			if Is(err, wire.NotFound) {
-				f.known, f.ents, f.index = false, nil, nil
-				if t.dirs[fold(f.path)] == f {
-					delete(t.dirs, fold(f.path))
-				}
+		f.paid = f.paid.Add(min(time.Duration(len(ls[0].Entries))*300*time.Microsecond, 5*time.Second))
+		// The list may be older than what we have changed since. It may also be
+		// newer, so the box is asked again.
+		tell = t.putLocked(f, amended(ls[0].Entries, f.since))
+		f.stale = f.stale || len(f.since) > 0
+	} else {
+		f.stale = true
+		if Is(err, wire.NotFound) {
+			f.known, f.ents, f.index = false, nil, nil
+			if t.dirs[fold(f.path)] == f {
+				delete(t.dirs, fold(f.path))
 			}
 		}
-		close(f.loader)
-		f.loader = nil
-		more := false
-		for _, e := range f.ents {
-			if e.Dir && !e.Hidden && t.dirs[fold(path.Join(f.path, e.Name))] == nil {
-				more = true
-			}
-		}
-		t.mu.Unlock()
-		if tell != nil {
-			tell()
-		}
-		if err == nil && more {
-			t.inside(ctx, f.path)
-		}
-		return
 	}
+	close(f.loader)
+	f.loader, f.since = nil, nil
+	if good {
+		t.againLocked(ctx, f)
+	}
+	more := false
+	for _, e := range f.ents {
+		if e.Dir && !e.Hidden && t.dirs[fold(path.Join(f.path, e.Name))] == nil {
+			more = true
+		}
+	}
+	t.mu.Unlock()
+	if tell != nil {
+		tell()
+	}
+	if err == nil && more {
+		t.inside(ctx, f.path)
+	}
+}
+
+// amended is a list with some changes, by folded name. What is nil has gone.
+func amended(ents []wire.Entry, changes map[string]*wire.Entry) []wire.Entry {
+	if len(changes) == 0 {
+		return ents
+	}
+	out := make([]wire.Entry, 0, len(ents)+len(changes))
+	for _, e := range ents {
+		if _, ok := changes[fold(e.Name)]; !ok {
+			out = append(out, e)
+		}
+	}
+	for _, e := range changes {
+		if e != nil {
+			out = append(out, *e)
+		}
+	}
+	return out
 }
 
 // inside fetches the folders right below p, so the next click finds them here.
@@ -366,6 +431,25 @@ func (t *Tree) putLocked(f *folder, ents []wire.Entry) func() {
 	return nil
 }
 
+// missing says that there is no such name in a folder where this computer is
+// putting files right now, without waiting for the next list. A program that
+// makes many files asks for each of them first, and the change the box has told
+// us about is most likely the file before.
+func (t *Tree) missing(ctx context.Context, dir, name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	f := t.dirs[fold(dir)]
+	if f == nil || !f.known || !f.stale || !t.live || time.Since(f.put) > 5*time.Second {
+		return false
+	}
+	if _, there := f.index[name]; there {
+		return false
+	}
+	f.used = time.Now()
+	t.askLocked(ctx, f)
+	return true
+}
+
 // Find looks a path up and returns it the way it is really written.
 func (t *Tree) Find(ctx context.Context, p string) (real string, e wire.Entry, err error) {
 	p = path.Clean(p)
@@ -375,6 +459,9 @@ func (t *Tree) Find(ctx context.Context, p string) (real string, e wire.Entry, e
 	}
 	dir, name := path.Split(p)
 	dir = path.Clean(dir)
+	if t.missing(ctx, dir, fold(name)) {
+		return "", e, &Refused{wire.Problem{Code: wire.NotFound, Text: p}}
+	}
 	f, err := t.real(ctx, dir)
 	if err != nil {
 		return "", e, err
@@ -471,15 +558,7 @@ func (t *Tree) Put(dir string, e wire.Entry) {
 	t.mu.Lock()
 	t.takeLocked(fold(path.Join(dir, e.Name)))
 	t.mu.Unlock()
-	t.edit(dir, func(f *folder) []wire.Entry {
-		out := make([]wire.Entry, 0, len(f.ents)+1)
-		for _, x := range f.ents {
-			if fold(x.Name) != fold(e.Name) {
-				out = append(out, x)
-			}
-		}
-		return append(out, e)
-	})
+	t.edit(dir, fold(e.Name), &e)
 }
 
 // Drop records that a file or folder is gone.
@@ -530,7 +609,7 @@ func (t *Tree) Again(ctx context.Context, dir string) {
 func (t *Tree) Renew(ctx context.Context, dir string) {
 	t.mu.Lock()
 	if f := t.dirs[fold(dir)]; f != nil {
-		f.stale = true
+		f.stale, f.paid = true, time.Time{}
 	}
 	t.mu.Unlock()
 	t.Dir(ctx, dir)
@@ -570,16 +649,7 @@ func (t *Tree) Look(ctx context.Context, p string) {
 
 // Forget takes a name out of its folder, but not what is below it.
 func (t *Tree) Forget(p string) {
-	name := fold(path.Base(p))
-	t.edit(path.Dir(p), func(f *folder) []wire.Entry {
-		out := make([]wire.Entry, 0, len(f.ents))
-		for _, x := range f.ents {
-			if fold(x.Name) != name {
-				out = append(out, x)
-			}
-		}
-		return out
-	})
+	t.edit(path.Dir(p), fold(path.Base(p)), nil)
 }
 
 // Empty records a folder we just made.
@@ -593,7 +663,8 @@ func (t *Tree) Empty(p string) {
 	}
 }
 
-func (t *Tree) edit(dir string, change func(f *folder) []wire.Entry) {
+// edit puts something at a name, or nothing.
+func (t *Tree) edit(dir, name string, e *wire.Entry) {
 	t.mu.Lock()
 	f := t.dirs[fold(dir)]
 	if f == nil {
@@ -602,9 +673,18 @@ func (t *Tree) edit(dir string, change func(f *folder) []wire.Entry) {
 		return
 	}
 	f.edited = time.Now()
+	if e != nil {
+		f.put = f.edited
+	}
+	if f.loader != nil {
+		if f.since == nil {
+			f.since = map[string]*wire.Entry{}
+		}
+		f.since[name] = e
+	}
 	var lost []wire.Entry // somebody had moved them here, and they were deleted there
 	if f.known {
-		ents := change(f)
+		ents := amended(f.ents, map[string]*wire.Entry{name: e})
 		for _, e := range ents {
 			if t.isGone(e) {
 				lost = append(lost, e)
