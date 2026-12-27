@@ -61,7 +61,7 @@ ZIP file it comes through Edge and Chrome, and only Windows itself asks once.
 
 For a new version write its number into `version.txt`, run `./build.sh` (it also renews two
 files that belong to the source, the resources and the licences in `cmd/piccolo`), and push a
-tag such as `v0.4.0`. GitHub does the rest.
+tag such as `v0.4.1`. GitHub does the rest.
 
 To try it, share any folder: `out/linux/piccolo-share -dir FOLDER -new -name "A disk"` gives
 it its keys, once, and `out/linux/piccolo-share -dir FOLDER` shares it and prints its link,
@@ -354,7 +354,8 @@ all of it first, which is no use for a film of 16 GB.
   Btrfs disk: there both versions share what is the same (300 GB on the TV box: 0.4
   seconds and 0.3 MB).
 - Without a line, saving and changing one's own files works. Renaming and
-  deleting have to wait.
+  deleting have to wait. If the line goes just before the box has answered, and stays away for
+  half a minute, the program is told that it failed, although it is done.
 - Windows keeps one size for a name. If two programs on one computer have two versions of the
   same file open, because somebody has replaced it in between, one of them can be told the
   size of the other's for up to a second. What they read is right (tried on Dec 27).
@@ -375,9 +376,8 @@ all of it first, which is no use for a film of 16 GB.
 - Three rare moments leave a needless second copy, "doc (raj).aep". Nothing is lost, and he is
   told. One: our app is killed in the few milliseconds in which a program's new file takes the
   place of one that has not been sent yet. Then the copy is the older one. Two: the box renames
-  or deletes something, its answer gets lost, and our app ends or the line stays away for half a
-  minute right then. Then the copy can be the one he goes on with, or the program is told that it
-  failed, although it is done. The remedy would be to note such a request before it is sent.
+  or deletes something, its answer gets lost, and our app ends right then. Then the copy can be
+  the one he goes on with. The remedy would be to note such a request before it is sent.
   Three: the power goes seconds after a file has arrived, and at the next start a program opens
   it before the box has answered for the first time. It can see an older state then. What it
   changes goes into the copy, and the newer one stays. The remedy would be to let programs wait

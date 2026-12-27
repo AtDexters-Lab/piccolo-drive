@@ -162,6 +162,22 @@ func (b *box) same(name string, want []byte) {
 	}
 }
 
+// between reads a file on the box's disk between two changes, as the box itself
+// does for everybody who asks. It puts a newer file in the place of an older one
+// in two steps, and in Windows there can be a tenth of a second between them.
+func (b *box) between(name string) (x []byte) {
+	for range 3 {
+		var err error
+		if x, err = os.ReadFile(filepath.Join(b.dir, name)); err == nil {
+			break
+		}
+		r := httptest.NewRequest("GET", "/v1/stat?p=/", nil)
+		r.Header.Set("Authorization", "Bearer key")
+		b.s.Handler().ServeHTTP(httptest.NewRecorder(), r) // answers when nothing is half done
+	}
+	return x
+}
+
 func (b *box) disk(who, home string) *Disk {
 	b.t.Helper()
 	d, err := Connect(b.link, who, who+"-pc", home, Options{Keep: 1 << 30, Run: runOf(home)})

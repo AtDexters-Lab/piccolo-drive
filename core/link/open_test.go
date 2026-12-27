@@ -1087,22 +1087,19 @@ func TestCopiedWhileReplaced(t *testing.T) {
 func TestAnswerLostWhileSaving(t *testing.T) {
 	for _, landed := range []bool{true, false} {
 		for _, cleans := range []bool{true, false} {
-			t.Run(fmt.Sprintf("landed %v/cleans up %v", landed, cleans), func(t *testing.T) {
+			t.Run(fmt.Sprintf("the box has all of it %v/cleans up %v", landed, cleans), func(t *testing.T) {
 				b := newBox(t, 100, 5*time.Millisecond)
 				raj := b.disk("raj", t.TempDir())
 				ctx := bg(t)
 				save(t, raj, "/doc.aep", noise(1, 50_000))
 				sent(t, raj)
 				readAll(t, raj, "/doc.aep")
-				size := 60_000
-				if !landed {
-					size = 6_000_000 // half a second
-				}
-				save(t, raj, "/doc.tmp", noise(2, size))
+				save(t, raj, "/doc.tmp", noise(2, 6_000_000)) // half a second
 				if landed {
 					sent(t, raj)
 				} else {
-					time.Sleep(100 * time.Millisecond)
+					x := raj.O.At("/doc.tmp")
+					until(t, "a part of it is on the box", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return x.sent.Len() > 0 })
 				}
 				cut := func(what string) {
 					if what == "/v1/move" {
@@ -1114,7 +1111,7 @@ func TestAnswerLostWhileSaving(t *testing.T) {
 				soon, stop := context.WithTimeout(ctx, time.Second)
 				err := raj.Rename(soon, "/doc.tmp", "/doc.aep", true, wire.Waiting)
 				stop()
-				if landed && err == nil {
+				if err == nil {
 					t.Fatal("the answer was not lost")
 				}
 				if cleans {
@@ -1132,6 +1129,61 @@ func TestAnswerLostWhileSaving(t *testing.T) {
 				sent(t, raj)
 				b.has(map[string][]byte{"doc.aep": last})
 			})
+		}
+	}
+}
+
+// The box deletes a document, its answer gets lost and the line stays away for
+// longer than he waits. Then he saves the document again.
+func TestGoneUnheard(t *testing.T) {
+	for _, landed := range []bool{true, false} {
+		for _, how := range []string{"in its place", "beside it"} {
+			for _, before := range []bool{true, false} {
+				t.Run(fmt.Sprintf("the box has all of it %v/%s/an older one on the box %v", landed, how, before), func(t *testing.T) {
+					t.Parallel()
+					b := newBox(t, 100, 5*time.Millisecond)
+					raj := b.disk("raj", t.TempDir())
+					ctx := bg(t)
+					names(t, raj, "/")
+					if before {
+						save(t, raj, "/doc.aep", noise(1, 50_000))
+						sent(t, raj)
+						readAll(t, raj, "/doc.aep")
+					}
+					save(t, raj, "/doc.aep", noise(2, 6_000_000))
+					if landed {
+						sent(t, raj)
+					} else {
+						x := raj.O.At("/doc.aep")
+						until(t, "a part of it is on the box", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return x.sent.Len() > 0 })
+					}
+					cut := func(what string) {
+						if what == "/v1/remove" {
+							b.after.Store(nil)
+							b.cut(true)
+						}
+					}
+					b.after.Store(&cut)
+					soon, stop := context.WithTimeout(ctx, time.Second)
+					err := raj.Remove(soon, "/doc.aep", wire.Waiting)
+					if stop(); err == nil {
+						t.Fatal("the answer was not lost")
+					}
+					b.after.Store(nil)
+					b.cut(false)
+					last := noise(3, 70_000)
+					if how == "beside it" {
+						save(t, raj, "/doc.new", last)
+						if err := raj.Rename(ctx, "/doc.new", "/doc.aep", true, wire.Waiting); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						save(t, raj, "/doc.aep", last)
+					}
+					sent(t, raj)
+					b.has(map[string][]byte{"doc.aep": last})
+				})
+			}
 		}
 	}
 }

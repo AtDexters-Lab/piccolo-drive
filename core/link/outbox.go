@@ -2002,6 +2002,9 @@ func (o *Outbox) Move(ctx context.Context, d *Draft, to, over string, replace, q
 			d.mu.Unlock()
 		}
 		if err != nil {
+			if no := (*Refused)(nil); !errors.As(err, &no) {
+				o.unsure(to, seen)
+			}
 			return from, err
 		}
 	}

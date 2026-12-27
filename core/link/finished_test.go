@@ -80,7 +80,7 @@ func TestFinishedStays(t *testing.T) {
 				wait = b.unheard()
 				save(t, raj, "/film.mov", film)
 			}
-			has := func() []byte { x, _ := os.ReadFile(filepath.Join(b.dir, "film.mov")); return x }
+			has := func() []byte { return b.between("film.mov") }
 			if wait(); !bytes.Equal(has(), first) {
 				t.Fatal("the box does not have what he saved first")
 			}
