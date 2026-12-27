@@ -63,7 +63,7 @@ func readSettings() (s settings) {
 	}
 	if s.Name == "" {
 		if u, err := user.Current(); err == nil {
-			s.Name = u.Name
+			s.Name = u.Name[strings.LastIndexByte(u.Name, '\\')+1:] // a local account without a full name comes as COMPUTER\name
 		}
 	}
 	return s
