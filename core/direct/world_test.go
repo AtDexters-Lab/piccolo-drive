@@ -286,20 +286,15 @@ func (s *side) go_(k *sock, b []byte, to netip.AddrPort, hops int) {
 }
 
 func (w *world) land(b []byte, from, to netip.AddrPort) {
-	if to.Port() == 3478 || to == another {
-		m := &stun.Message{Raw: b}
-		if m.Decode() == nil && m.Type == stun.BindingRequest {
-			r := stun.MustBuild(stun.NewTransactionIDSetter(m.TransactionID), stun.BindingSuccess, &stun.XORMappedAddress{IP: from.Addr().AsSlice(), Port: int(from.Port())}, stun.Fingerprint)
-			w.mu.Lock()
-			w.later(0, func() { w.land(r.Raw, to, from) })
-			w.mu.Unlock()
-		}
-		return
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s := w.sides[to.Addr()]
-	if s == nil {
+	if s == nil { // a lookup service, or nobody; somebody's router may have drawn port 3478 too
+		m := &stun.Message{Raw: b}
+		if (to.Port() == 3478 || to == another) && m.Decode() == nil && m.Type == stun.BindingRequest {
+			r := stun.MustBuild(stun.NewTransactionIDSetter(m.TransactionID), stun.BindingSuccess, &stun.XORMappedAddress{IP: from.Addr().AsSlice(), Port: int(from.Port())}, stun.Fingerprint)
+			w.later(0, func() { w.land(r.Raw, to, from) })
+		}
 		return
 	}
 	c := s.four
