@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -1242,7 +1243,11 @@ func (d *Draft) ask(ctx context.Context) (done bool, err error) {
 	// A part can have got there just before the power went, and not have been
 	// safe here. Then only the box knows of it, and it would be in the file
 	// although nobody here sees it.
-	unknown := slices.ContainsFunc(a.Parts, func(x [2]int64) bool { return d.dirty.Gaps(x[0], min(x[1], d.size)).Len() > 0 })
+	end := d.size
+	if d.writing {
+		end = math.MaxInt64 // the file may be getting longer just now, see touchLocked
+	}
+	unknown := slices.ContainsFunc(a.Parts, func(x [2]int64) bool { return d.dirty.Gaps(x[0], min(x[1], end)).Len() > 0 })
 	if d.asked && d.least < d.asSize || unknown || d.blind && (err == nil || Is(err, wire.NotFound)) {
 		d.againLocked() // what the box has beyond that must not come back
 		return false, nil
@@ -1948,7 +1953,7 @@ func (o *Outbox) asideName(p, seen string) (to, over string, err error) {
 			stem = stem[:i] // so "scene (Raj).aep" gets the name "scene (Raj 2).aep"
 		}
 	}
-	for i := 1; i < 100; i++ {
+	for i := 1; i < 1000; i++ {
 		tag := " (" + who + ")" + ext
 		if i > 1 {
 			tag = fmt.Sprintf(" (%s %d)%s", who, i, ext)

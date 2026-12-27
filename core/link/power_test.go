@@ -1009,6 +1009,87 @@ func TestBoxKnowsMore(t *testing.T) {
 	}
 }
 
+// The power goes while the box has a part of a film that was not safe here yet,
+// so after that the film is empty. Raj's program writes further back, or makes
+// it longer. While that is being noted, the box tells what it has. That part
+// must not come back: the program has seen nothing there.
+func TestGrowsWhileTheBoxAnswers(t *testing.T) {
+	for _, way := range []string{"it writes further back", "it makes the film longer"} {
+		t.Run(way, func(t *testing.T) {
+			t.Parallel()
+			b := newBox(t, 400, time.Millisecond)
+			home := t.TempDir()
+			raj := b.disk("raj", home)
+			powerMayGo(raj)
+			names(t, raj, "/")
+			h, err := raj.Create(bg(t), "/film.mov", wire.Waiting)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			done := diskBusy(raj)
+			if _, err := h.WriteAt(bg(t), noise(1, 600_000), 0); err != nil {
+				t.Fatal(err)
+			}
+			d := raj.O.At("/film.mov")
+			until(t, "the box has that", func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.known && d.sent.From(0) > 0 })
+			left := leftOf(t, raj, home, 1) // only what was made safe
+			b.cut(true)
+			done()
+			killed(raj)
+			b.cut(false)
+
+			asked, answer := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			hold := func(p string) {
+				if filepath.Base(filepath.Dir(p)) == "new" {
+					once.Do(func() { close(asked); <-answer })
+				}
+			}
+			b.after.Store(&hold)
+			raj = b.disk("raj", left)
+			<-asked
+			if h, err = raj.Open(bg(t), "/film.mov", true, wire.Waiting); err != nil {
+				t.Fatal(err)
+			}
+			d = raj.O.At("/film.mov")
+			if d.Entry().Size != 0 {
+				t.Fatalf("the film has %d bytes after the power cut", d.Entry().Size)
+			}
+			slow := func(d time.Duration) {
+				power.Lock()
+				defer power.Unlock()
+				power.slow[raj.O.dir] = d
+			}
+			slow(500 * time.Millisecond) // a note takes that long
+			written, want := make(chan error, 1), make([]byte, 400_000)
+			go func() {
+				if way == "it makes the film longer" {
+					written <- h.Truncate(bg(t), 400_000)
+					return
+				}
+				_, err := h.WriteAt(bg(t), []byte("second"), 400_000)
+				written <- err
+			}()
+			if way == "it writes further back" {
+				want = append(want, "second"...)
+			}
+			until(t, "the program writes", func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.writing })
+			close(answer)
+			until(t, "the box has answered", func() bool { d.mu.Lock(); defer d.mu.Unlock(); return !d.check })
+			slow(0)
+			if err := <-written; err != nil {
+				t.Fatal(err)
+			}
+			h.Close()
+			sent(t, raj)
+			b.same("film.mov", want)
+		})
+	}
+}
+
 // Raj's computer is busy with something else, and it takes seconds until
 // anything is safe on its disk. While a program renames something, the driver
 // lets nobody open anything, so that must not wait for the disk for long.
