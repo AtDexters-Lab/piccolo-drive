@@ -501,7 +501,7 @@ func (s *Server) postNew(who person, w http.ResponseWriter, r *http.Request) err
 	}); err != nil {
 		return err
 	}
-	send(w, r, 200, a.state(who))
+	send(w, r, 200, s.arrivals.state(a, who))
 	return nil
 }
 
@@ -635,7 +635,7 @@ func (s *Server) putNew(who person, w http.ResponseWriter, r *http.Request) erro
 			return refuse(wire.Bad, "the connection broke")
 		}
 	}
-	send(w, r, 200, a.state(who))
+	send(w, r, 200, s.arrivals.state(a, who))
 	return nil
 }
 
@@ -872,7 +872,7 @@ func (s *Server) sendArriving(a *arrival, v string, class int, w http.ResponseWr
 		cancel()
 		ctx = c
 	}
-	if n, over := a.present(ctx, from, partWait); n == 0 {
+	if n, over := s.arrivals.present(ctx, a, from, partWait); n == 0 {
 		if over {
 			return errOver
 		}
@@ -907,7 +907,7 @@ func (s *Server) sendArriving(a *arrival, v string, class int, w http.ResponseWr
 	defer func() { leave() }()
 	buf := make([]byte, 64<<10)
 	for from < to {
-		n, _ := a.present(ctx, from, 0)
+		n, _ := s.arrivals.present(ctx, a, from, 0)
 		if n == 0 {
 			// Do not hold others back while we wait for the other computer.
 			if f, ok := w.(http.Flusher); ok {
@@ -916,7 +916,7 @@ func (s *Server) sendArriving(a *arrival, v string, class int, w http.ResponseWr
 			}
 			leave()
 			leave = func() {}
-			if n, _ = a.present(ctx, from, partWait); n == 0 {
+			if n, _ = s.arrivals.present(ctx, a, from, partWait); n == 0 {
 				panic(http.ErrAbortHandler)
 			}
 			leave = s.gate.enter(class)

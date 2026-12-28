@@ -321,6 +321,57 @@ func TestReadWhileArriving(t *testing.T) {
 	}
 }
 
+// The sending computer hears with every part what somebody waits for in all of
+// its files, so it can send that first. The others' files are not its business.
+func TestSaysWhatSomebodyWaitsFor(t *testing.T) {
+	d := newDisk(t)
+	mia := []string{wire.HeaderDevice, "mia-pc"}
+	ids := []string{NewID(20), NewID(20), NewID(20)}
+	for i, id := range ids {
+		var who []string
+		if i == 2 {
+			who = mia
+		}
+		d.must("", "POST", fmt.Sprintf("/v1/new?id=%s&p=/%d.mov&size=%d", id, i, 9*wantBlock), nil, nil, who...)
+	}
+	var u wire.Upload
+	d.must("", "PUT", "/v1/new/"+ids[0]+"?at=0", noise(1, wantBlock), &u)
+	if u.Waits == nil || len(u.Waits) > 0 {
+		t.Fatalf("nobody waits, but the box says %v", u.Waits)
+	}
+	read := make(chan string, 2)
+	for i := 1; i < 3; i++ {
+		go func() {
+			var b []byte
+			_, code := d.do("GET", fmt.Sprintf("/v1/file?p=/%d.mov&v=u%s", i, ids[i]), nil, &b, "Range", fmt.Sprintf("bytes=%d-%d", 5*wantBlock+7, 5*wantBlock+16))
+			read <- fmt.Sprint(i, code, len(b))
+		}()
+	}
+	for at, end := 1, time.Now().Add(10*time.Second); len(u.Waits) == 0 || at < 4; at++ {
+		if time.Now().After(end) {
+			t.Fatalf("the box never says that somebody waits: %+v", u)
+		}
+		time.Sleep(20 * time.Millisecond)
+		u = wire.Upload{}
+		d.must("", "PUT", fmt.Sprintf("/v1/new/%s?at=%d", ids[0], at%9*wantBlock), noise(1, wantBlock), &u)
+	}
+	want := wire.Wait{ID: ids[1], Want: [][2]int64{{5 * wantBlock, 6 * wantBlock}}}
+	if len(u.Want) > 0 || fmt.Sprint(u.Waits) != fmt.Sprint([]wire.Wait{want}) {
+		t.Fatalf("the box says %+v, want only %+v", u, want)
+	}
+	d.must("", "PUT", fmt.Sprintf("/v1/new/%s?at=%d&holes=1", ids[1], 5*wantBlock), noise(2, wantBlock), nil)
+	d.must("", "PUT", fmt.Sprintf("/v1/new/%s?at=%d&holes=1", ids[2], 5*wantBlock), noise(3, wantBlock), nil, mia...)
+	for range 2 {
+		if x := <-read; x != "110" && x != "210" {
+			t.Fatalf("reading: %s", x)
+		}
+	}
+	d.must("", "PUT", fmt.Sprintf("/v1/new/%s?at=0", ids[0]), noise(1, wantBlock), &u)
+	if len(u.Waits) > 0 || d.s.arrivals.waits.Load() != 0 {
+		t.Fatalf("nobody waits any more, but the box says %v", u.Waits)
+	}
+}
+
 func TestResumeAfterPowerCut(t *testing.T) {
 	d := newDisk(t)
 	film := noise(9, 5<<20)

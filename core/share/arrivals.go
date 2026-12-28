@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/ranges"
@@ -35,6 +36,7 @@ type arrivals struct {
 	all   map[string]*arrival   // by id
 	dirs  map[string][]*arrival // by the folder they go to
 	swept time.Time
+	waits atomic.Int64 // how many are waiting for a part, of any file
 }
 
 // arrival is one file on its way.
@@ -925,21 +927,45 @@ func (as *arrivals) copy(a *arrival, to int64, src *os.File, from, n int64) erro
 	return nil
 }
 
-func (a *arrival) state(who person) wire.Upload {
+// state is what the sending computer hears after every part.
+func (as *arrivals) state(a *arrival, who person) wire.Upload {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	u := wire.Upload{ID: a.id, Ver: a.verLocked(), Have: a.have.Len(), Place: who.sees(a.rel)}
-	for at := range a.wants {
-		u.Want = append(u.Want, [2]int64{at, at + wantBlock})
+	u := wire.Upload{ID: a.id, Ver: a.verLocked(), Have: a.have.Len(), Want: a.wantLocked(), Waits: []wire.Wait{}, Place: who.sees(a.rel)}
+	a.mu.Unlock()
+	if as.waits.Load() == 0 {
+		return u
 	}
-	slices.SortFunc(u.Want, func(x, y [2]int64) int { return int(min(1, max(-1, x[0]-y[0]))) })
+	as.mu.Lock()
+	var all []*arrival
+	for _, x := range as.all {
+		if x.device == who.device {
+			all = append(all, x)
+		}
+	}
+	as.mu.Unlock()
+	for _, x := range all {
+		x.mu.Lock()
+		want := x.wantLocked()
+		x.mu.Unlock()
+		if len(want) > 0 {
+			u.Waits = append(u.Waits, wire.Wait{ID: x.id, Want: want})
+		}
+	}
 	return u
+}
+
+func (a *arrival) wantLocked() (all [][2]int64) {
+	for at := range a.wants {
+		all = append(all, [2]int64{at, at + wantBlock})
+	}
+	slices.SortFunc(all, func(x, y [2]int64) int { return int(min(1, max(-1, x[0]-y[0]))) })
+	return all
 }
 
 // present waits until something has arrived at off. It returns how many bytes
 // are there in a row, and tells the sending computer that somebody is waiting.
 // over says that nothing more will come there.
-func (a *arrival) present(ctx context.Context, off int64, wait time.Duration) (n int64, over bool) {
+func (as *arrivals) present(ctx context.Context, a *arrival, off int64, wait time.Duration) (n int64, over bool) {
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	block := off / wantBlock * wantBlock
@@ -951,6 +977,7 @@ func (a *arrival) present(ctx context.Context, off int64, wait time.Duration) (n
 				delete(a.wants, block)
 			}
 			a.mu.Unlock()
+			as.waits.Add(-1)
 		}
 	}()
 	for {
@@ -971,6 +998,7 @@ func (a *arrival) present(ctx context.Context, off int64, wait time.Duration) (n
 		if !asked {
 			asked = true
 			a.wants[block]++
+			as.waits.Add(1)
 		}
 		wake := a.wake
 		a.mu.Unlock()

@@ -953,6 +953,49 @@ func TestShorterWhileReading(t *testing.T) {
 // What is still arriving can be read, but not changed in place. If it is a
 // matter of a moment, the program waits instead of getting an error. The big one
 // is on its way for three seconds.
+// Somebody copies ten films in, and a small file after them. A colleague does
+// not have to wait for the films to open the last one of them, or the small
+// file, and the first film is complete long before the last.
+func TestWhoGoesFirst(t *testing.T) {
+	for try := 1; !whoGoesFirst(t); try++ { // a busy disk can hold it up now and then
+		if try == 3 {
+			t.Fatal("too slow")
+		}
+	}
+}
+
+func whoGoesFirst(t *testing.T) bool {
+	b := newBox(t, 30, 10*time.Millisecond)
+	x, y := b.disk("Anna", t.TempDir()), b.disk("Raj", t.TempDir())
+	ctx := bg(t)
+	film := noise(1, 4<<20)
+	start := time.Now()
+	for i := range 10 {
+		save(t, x, fmt.Sprintf("/%d.mov", i), film)
+	}
+	save(t, x, "/notes.txt", []byte("small"))
+	there := func(end string) bool {
+		all, _ := y.ReadDir(ctx, "/")
+		return slices.ContainsFunc(all, func(e wire.Entry) bool { return strings.HasSuffix(e.Name, end) && !e.Arriving })
+	}
+	until(t, "the small file is there", func() bool { return there(".txt") })
+	small := time.Since(start)
+	var h *Handle
+	until(t, "the last film can be opened", func() bool { h, _ = y.Open(ctx, "/9.mov", false, wire.Waiting); return h != nil })
+	defer h.Close()
+	at, buf := time.Now(), make([]byte, 1000)
+	if _, err := h.ReadAt(ctx, buf, 1<<20+500_000); err != nil || !bytes.Equal(buf, film[1<<20+500_000:][:1000]) {
+		t.Fatalf("the last film: wrong bytes, %v", err)
+	}
+	jump := time.Since(at)
+	until(t, "one of the films is there", func() bool { return there(".mov") })
+	first := time.Since(start)
+	sent(t, x)
+	all := time.Since(start)
+	t.Logf("the small file after %v, a jump into the last film %v, the first film after %v, all after %v", small, jump, first, all)
+	return small < all/4 && jump < all/4 && first < all/2
+}
+
 func TestChangeWhatIsArriving(t *testing.T) {
 	b := newBox(t, 100, 5*time.Millisecond)
 	raj, mia := b.disk("raj", t.TempDir()), b.disk("mia", t.TempDir())
@@ -1200,7 +1243,11 @@ func TestOlderUploadGoes(t *testing.T) {
 	save(t, raj, "/e.mov", noise(1, 3<<20)) // takes three seconds
 	until(t, "mia sees it", func() bool { return names(t, mia, "/") == "e.mov" })
 	d := raj.O.At("/e.mov")
-	until(t, "a part is on its way", func() bool { d.mu.Lock(); defer d.mu.Unlock(); return len(d.flying) > 0 })
+	until(t, "a part is on its way", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return slices.Contains(slices.Collect(maps.Values(d.flying)), true)
+	})
 	h, err := raj.Open(bg(t), "/e.mov", true, wire.Waiting)
 	if err != nil {
 		t.Fatal(err)
@@ -1391,6 +1438,37 @@ func TestNoGapToWaitFor(t *testing.T) {
 			t.Error("that is too long")
 		}
 		b.same(name, data)
+	}
+}
+
+// A program changes a part that still waits for its turn behind other files.
+// It goes out once, with the change.
+func TestChangedWhileItWaits(t *testing.T) {
+	b := newBox(t, 16, time.Millisecond)
+	d := b.disk("raj", t.TempDir())
+	names(t, d, "/")
+	for i := range 4 {
+		save(t, d, fmt.Sprintf("/small %d.mov", i), noise(uint64(i), 2<<20))
+	}
+	film := noise(9, 5<<20)
+	save(t, d, "/film.mov", film)
+	x := d.O.At("/film.mov")
+	until(t, "a part of it waits", func() bool { x.mu.Lock(); defer x.mu.Unlock(); out, ok := x.flying[1]; return ok && !out })
+	h, err := d.Open(bg(t), "/film.mov", true, wire.Waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(film[partSize+100:], "the change")
+	if _, err := h.WriteAt(bg(t), []byte("the change"), partSize+100); err != nil {
+		t.Fatal(err)
+	}
+	h.Close()
+	sent(t, d)
+	b.same("film.mov", film)
+	d.O.mu.Lock()
+	defer d.O.mu.Unlock()
+	if d.O.sentUp != 13<<20 {
+		t.Errorf("%d bytes went out for %d", d.O.sentUp, 13<<20)
 	}
 }
 

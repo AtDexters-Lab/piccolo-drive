@@ -146,7 +146,16 @@ type Upload struct {
 	Ver  string     `json:"ver"`
 	Have int64      `json:"have"`           // bytes that arrived
 	Want [][2]int64 `json:"want,omitempty"` // parts somebody is waiting for right now, from-to
+	// The same for every file that this computer is sending, also for those it
+	// has not come to yet. A box before 0.4.4 does not say this: nil.
+	Waits []Wait `json:"waits"`
 	Place
+}
+
+// Wait is what somebody is waiting for of a file that is on its way.
+type Wait struct {
+	ID   string     `json:"id"`
+	Want [][2]int64 `json:"want"`
 }
 
 // Arrived says which parts of a file are on the disk already, or that all of

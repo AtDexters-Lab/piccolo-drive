@@ -247,6 +247,13 @@ different home or company network, and an IPv6 line.
 - What a program writes to a file it keeps open is made safe here every few seconds, not only
   when it closes the file. With every part the box is told how long the file is now, and
   everybody else hears that within two seconds, also when nothing more comes after it.
+- All files that are on their way share one queue (`nextLocked` in `core/link/outbox.go`).
+  What is complete soonest goes first, so a small file does not wait for the big ones, and of
+  many films the first is there long before the last. A part that somebody at the other end
+  waits for goes before that. With every answer the box says which parts those are, in all
+  files that this computer is sending, so a colleague can open any of a hundred films while
+  they are being copied in. The price: a very big file that nobody is waiting for waits as
+  long as smaller ones keep coming.
 - A program that has begun to read one file never goes on in another one. If somebody has
   replaced the file and the box could not keep the older version, reading ends with an error.
   Otherwise a copy could be half of one film and half of another.

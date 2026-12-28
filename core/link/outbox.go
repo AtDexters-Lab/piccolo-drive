@@ -41,7 +41,11 @@ type Outbox struct {
 	mu     sync.Mutex
 	drafts map[string]*Draft // by folded path
 	opens  map[*open]struct{}
-	slots  chan struct{} // for the parts that are going out right now
+	queue  []*place      // parts that wait until there is room on the line
+	going  int           // parts that are going out right now
+	taken  int64         // their bytes
+	urgent int           // how many of the last ones in a row were parts that somebody waits for
+	waited bool          // somebody waits for a part of a file here
 	asks   chan struct{} // for the files the box is being told or asked about
 	ends   chan struct{} // for the files the box is completing; its disk makes them safe together, so more take hardly longer
 	disk   chan struct{} // for the files this computer's disk is making safe; each of them holds a thread
@@ -61,9 +65,9 @@ type Outbox struct {
 
 	// What programs are to be told, one after the other and while nothing is
 	// held. Adding to it never waits.
-	says  sync.Mutex // taken last
-	queue []func()
-	more  chan struct{}
+	says sync.Mutex // taken last
+	news []func()
+	more chan struct{}
 }
 
 // Event is something that happened to a file because of somebody else.
@@ -141,9 +145,9 @@ type Draft struct {
 	created time.Time
 	touched time.Time
 	pending map[int64]time.Time // parts that must go out, and when they were last written
-	flying  map[int64]bool      // parts that are going out right now
+	flying  map[int64]bool      // parts that go out next; true: it is on its way
 	cursor  int64
-	wanted  []int64
+	wanted  []int64 // parts that somebody at the other end waits for, and the ones after them
 	sent    ranges.Ranges
 	perhaps ranges.Ranges // what the box may have: we tried to send it
 	known   bool          // the box knows about it
@@ -192,15 +196,15 @@ func OpenOutbox(ctx context.Context, r *Remote, t *Tree, c *Cache, dir, me, run 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	o := &Outbox{r: r, t: t, c: c, dir: dir, me: me, run: run, ctx: ctx, drafts: map[string]*Draft{}, opens: map[*open]struct{}{}, seen: map[string]*File{}, sides: map[string]*side{}, learnt: map[string]bool{}, slots: make(chan struct{}, 8), asks: make(chan struct{}, 8), ends: make(chan struct{}, 32), disk: make(chan struct{}, 8), more: make(chan struct{}, 1)}
+	o := &Outbox{r: r, t: t, c: c, dir: dir, me: me, run: run, ctx: ctx, drafts: map[string]*Draft{}, opens: map[*open]struct{}{}, seen: map[string]*File{}, sides: map[string]*side{}, learnt: map[string]bool{}, asks: make(chan struct{}, 8), ends: make(chan struct{}, 32), disk: make(chan struct{}, 8), more: make(chan struct{}, 1)}
 	o.count.Store(time.Now().UnixNano()) // higher than before this computer was restarted
 	go func() {
 		for {
 			select {
 			case <-o.more:
 				o.says.Lock()
-				all := o.queue
-				o.queue = nil
+				all := o.news
+				o.news = nil
 				o.says.Unlock()
 				for _, f := range all {
 					f()
@@ -227,7 +231,7 @@ func (o *Outbox) Watch(f func(Event)) {
 
 func (o *Outbox) say(f func()) {
 	o.says.Lock()
-	o.queue = append(o.queue, f)
+	o.news = append(o.news, f)
 	o.says.Unlock()
 	select {
 	case o.more <- struct{}{}:
@@ -935,7 +939,7 @@ func (d *Draft) allPendingLocked() {
 func (d *Draft) missingLocked() {
 	for _, x := range d.dirty {
 		for k := x[0] / partSize; k <= (x[1]-1)/partSize; k++ {
-			if _, ok := d.pending[k]; ok || d.flying[k] {
+			if _, ok := d.pending[k]; ok || d.goesLocked(k) {
 				continue
 			}
 			for _, y := range d.dirty.Within(k*partSize, (k+1)*partSize) {
@@ -970,41 +974,50 @@ func (d *Draft) tellLocked() int64 {
 
 // pickLocked chooses the next part to send: first what somebody at the other
 // end waits for, then the beginning and the end, where programs look first,
-// then the rest in order. early means that something before it comes later.
-func (d *Draft) pickLocked() (k int64, early, ok bool) {
+// then the rest in order.
+func (d *Draft) pickLocked() (k int64, ok bool) {
 	quiet := d.quietLocked()
 	ready := func(k int64) bool {
 		t, ok := d.pending[k]
-		return ok && !d.flying[k] && (quiet || time.Since(t) > 1500*time.Millisecond)
+		return ok && !d.goesLocked(k) && (quiet || time.Since(t) > 1500*time.Millisecond)
 	}
-	for len(d.wanted) > 0 {
-		k, d.wanted = d.wanted[0], d.wanted[1:]
+	for _, k := range d.wanted {
 		if ready(k) {
-			return k, d.laterLocked(k), true
+			return k, true
 		}
 	}
 	last := (d.size - 1) / partSize
 	if d.declaredLocked() {
 		for _, k := range []int64{0, last, last - 1} {
 			if k >= 0 && ready(k) {
-				return k, d.laterLocked(k), true
+				return k, true
 			}
 		}
 	}
 	for k = d.cursor; k <= last; k++ {
 		if ready(k) {
 			d.cursor = k
-			return k, false, true
+			return k, true
 		}
 		if _, waiting := d.pending[k]; waiting {
-			return 0, false, false // keep the order, this one is ready in a moment
+			return 0, false // keep the order, this one is ready in a moment
 		}
 	}
-	return 0, false, false
+	return 0, false
 }
 
-// laterLocked reports whether a part before k is still to be sent.
+func (d *Draft) goesLocked(k int64) bool {
+	_, ok := d.flying[k]
+	return ok
+}
+
+// laterLocked reports whether a part before k has not gone out yet.
 func (d *Draft) laterLocked(k int64) bool {
+	for c, out := range d.flying {
+		if c < k && !out {
+			return true
+		}
+	}
 	for c := d.cursor; c < k; c++ {
 		if _, ok := d.pending[c]; ok {
 			return true
@@ -1025,7 +1038,7 @@ func (d *Draft) run() {
 	defer d.o.wg.Done()
 	ctx, cancel := context.WithCancel(d.o.ctx)
 	defer cancel()
-	results := make(chan sendResult, 8)
+	results := make(chan sendResult, 12)
 	flying := 0
 	var pause time.Duration
 	var failed time.Time
@@ -1110,23 +1123,28 @@ func (d *Draft) run() {
 				}
 				continue
 			}
-			most := int(min(6, max(1, d.o.window()/partSize)))
-			for flying < most {
+			// Two more than the line takes, so the next one is there when it is
+			// this file's turn, and two for what somebody waits for.
+			most := int(min(6, d.o.window()/partSize)) + 2
+			for flying < most+2 {
 				d.mu.Lock()
-				id, k, early, ok := d.id, int64(0), false, false
-				if d.known {
-					k, early, ok = d.pickLocked()
+				id, k, ok := d.id, int64(0), false
+				if d.known && (flying < most || slices.ContainsFunc(d.wanted, func(k int64) bool { _, ok := d.pending[k]; return ok })) {
+					k, ok = d.pickLocked()
 				}
+				var p *place
 				if ok {
 					delete(d.pending, k)
-					d.flying[k] = true
+					d.flying[k] = false
+					p = &place{d, k, min(partSize, d.size-k*partSize), make(chan struct{})}
 				}
 				d.mu.Unlock()
 				if !ok {
 					break
 				}
 				flying++
-				go func() { results <- d.send(ctx, id, k, early) }()
+				d.o.lineUp(p) // here, so they go out in this order
+				go func() { results <- d.send(ctx, id, p) }()
 			}
 			d.mu.Lock()
 			whole, idle := flying == 0 && d.wholeLocked(), d.idle
@@ -1159,7 +1177,11 @@ func (d *Draft) run() {
 			}
 			if r.err == nil {
 				fine()
-				d.want(r.u.Want)
+				if r.u.Waits != nil {
+					d.o.waits(r.u.Waits)
+				} else if r.u.ID != "" {
+					d.want(r.u.Want)
+				}
 				d.mu.Lock()
 				moved := r.u.Place != d.placeLocked()
 				d.mu.Unlock()
@@ -1285,10 +1307,27 @@ func (d *Draft) repeatLocked(x [2]int64) {
 	}
 }
 
-func (d *Draft) want(parts [][2]int64) {
-	if len(parts) == 0 {
+// waits hears what the others wait for, of all files here.
+func (o *Outbox) waits(all []wire.Wait) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(all) == 0 && !o.waited {
 		return
 	}
+	o.waited = len(all) > 0
+	for _, d := range o.drafts {
+		d.mu.Lock()
+		id := d.id
+		d.mu.Unlock()
+		var parts [][2]int64
+		if i := slices.IndexFunc(all, func(x wire.Wait) bool { return x.ID == id }); i >= 0 {
+			parts = all[i].Want
+		}
+		d.want(parts)
+	}
+}
+
+func (d *Draft) want(parts [][2]int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.wanted = d.wanted[:0]
@@ -1296,6 +1335,9 @@ func (d *Draft) want(parts [][2]int64) {
 		k := x[0] / partSize
 		// What is read is usually read on from there.
 		d.wanted = append(d.wanted, k, k+1)
+	}
+	if len(parts) > 0 {
+		d.poke()
 	}
 }
 
@@ -1353,11 +1395,11 @@ func (d *Draft) announce(ctx context.Context) error {
 	return nil
 }
 
-func (d *Draft) send(ctx context.Context, id string, k int64, early bool) sendResult {
-	o := d.o
+func (d *Draft) send(ctx context.Context, id string, p *place) sendResult {
+	o, k := d.o, p.k
+	defer o.through(p)
 	select {
-	case o.slots <- struct{}{}:
-		defer func() { <-o.slots }()
+	case <-p.now:
 	case <-ctx.Done():
 		return sendResult{id: id, k: k, err: ctx.Err()}
 	}
@@ -1366,8 +1408,12 @@ func (d *Draft) send(ctx context.Context, id string, k int64, early bool) sendRe
 		d.mu.Unlock()
 		return sendResult{id: id, k: k}
 	}
+	d.flying[k] = true
+	if _, again := d.pending[k]; again && !d.writing { // changed while it waited, and that goes out now
+		delete(d.pending, k)
+	}
 	parts := d.dirty.Within(k*partSize, min((k+1)*partSize, d.size))
-	f, holes := d.f, early || len(d.dirty) > 1 || len(d.dirty) == 1 && d.dirty[0][0] > 0
+	f, holes := d.f, d.laterLocked(k) || len(d.dirty) > 1 || len(d.dirty) == 1 && d.dirty[0][0] > 0
 	for _, x := range parts {
 		d.perhaps.Add(x[0], x[1])
 	}
@@ -1405,10 +1451,79 @@ func (d *Draft) send(ctx context.Context, id string, k int64, early bool) sendRe
 	return r
 }
 
+// place is a part that waits until there is room on the line.
+type place struct {
+	d   *Draft
+	k   int64
+	n   int64
+	now chan struct{}
+}
+
+// lineUp puts a part into the queue. through has to be called when it has gone
+// out, or will not.
+func (o *Outbox) lineUp(p *place) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.queue = append(o.queue, p)
+	o.nextLocked()
+}
+
+func (o *Outbox) through(p *place) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if i := slices.Index(o.queue, p); i >= 0 {
+		o.queue = slices.Delete(o.queue, i, i+1)
+	} else {
+		o.going--
+		o.taken -= p.n
+	}
+	o.nextLocked()
+}
+
+// nextLocked lets parts go out while there is room on the line. The file that
+// is complete soonest comes first, so a small one does not wait for the big
+// ones, and of many big ones the first is complete long before the last. What
+// somebody waits for goes before that, so a colleague can open any of a hundred
+// films that are being copied in. But every fourth part is another one, and
+// nothing stands still while they watch it.
+func (o *Outbox) nextLocked() {
+	for len(o.queue) > 0 && o.going < 8 {
+		best, left, waited := -1, 0, false
+		for i, p := range o.queue {
+			p.d.mu.Lock()
+			l, w := len(p.d.pending)+len(p.d.flying), o.urgent < 3 && slices.Contains(p.d.wanted, p.k)
+			p.d.mu.Unlock()
+			if best < 0 || w && !waited || w == waited && l < left {
+				best, left, waited = i, l, w
+			}
+		}
+		p := o.queue[best]
+		if o.going > 0 && o.taken+p.n > o.windowLocked() {
+			return
+		}
+		o.queue = slices.Delete(o.queue, best, best+1)
+		o.going++
+		o.taken += p.n
+		if waited {
+			o.urgent++
+		} else {
+			o.urgent = 0
+		}
+		close(p.now)
+	}
+}
+
 func (o *Outbox) window() int64 {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return max(o.up.target(), 2*partSize)
+	return o.windowLocked()
+}
+
+// windowLocked is how many bytes of all files may be on their way at the same
+// time: half a second's worth. Less would leave the line empty now and then,
+// and whatever is in front of a part that somebody waits for makes them wait.
+func (o *Outbox) windowLocked() int64 {
+	return max(2*partSize, min(8*partSize, int64(o.up.rate/2)))
 }
 
 // wholeLocked reports whether nothing is left to send. A program that keeps a
