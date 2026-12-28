@@ -55,11 +55,12 @@ func (r *room) clear(n int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.at = time.Time{}
-	if r.lookLocked(); r.left < n && r.c.shrink(n-r.left, false) > 0 {
-		r.at = time.Time{}
-		r.lookLocked()
+	if r.lookLocked(); r.left >= n {
+		return true
 	}
-	return r.left >= n
+	going, _ := r.c.shrink(n-r.left, false)
+	r.at = time.Time{}
+	return r.left+going >= n
 }
 
 // take waits until n more bytes can be written for d.
@@ -76,10 +77,9 @@ func (r *room) take(ctx context.Context, d *Draft, n int64) error {
 			r.mu.Unlock()
 			return nil
 		}
-		if r.c.Shrink(n-r.left) > 0 {
-			r.at = time.Time{}
-			r.mu.Unlock()
-			continue
+		going, gone := r.c.shrink(n-r.left, true)
+		if going > 0 {
+			r.at, began = time.Time{}, time.Now()
 		}
 		r.mu.Unlock()
 		files, left := r.o.leaving(d)
@@ -93,6 +93,7 @@ func (r *room) take(ctx context.Context, d *Draft, n int64) error {
 		select {
 		case <-ctx.Done():
 			return ErrFull
+		case <-gone:
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -161,11 +162,11 @@ func (o *Outbox) leaving(except *Draft) (files int, left int64) {
 	return files, left
 }
 
-// Size returns how much the cache keeps on this computer's disk.
+// Size returns how much room the cache takes on this computer's disk.
 func (c *Cache) Size() int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n := c.used
+	n := c.used + c.leaving
 	for _, l := range c.locals {
 		n += l.size
 	}
@@ -174,30 +175,32 @@ func (c *Cache) Size() int64 {
 
 // Shrink forgets at least n bytes, if there are so many: first the files that
 // were just sent, then what was not read for the longest time, and last the
-// files that are still needed here.
-func (c *Cache) Shrink(n int64) int64 { return c.shrink(n, true) }
+// files that are still needed here. What is about to be deleted anyway counts
+// too. It returns how much that is altogether.
+func (c *Cache) Shrink(n int64) int64 {
+	going, _ := c.shrink(n, true)
+	return going
+}
 
-func (c *Cache) shrink(n int64, all bool) (gone int64) {
+// shrink also returns what is closed as soon as all of that has gone.
+func (c *Cache) shrink(n int64, all bool) (going int64, gone <-chan struct{}) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	locals := func(stay bool) {
-		for gone < n {
+		for c.leaving < n {
 			oldest, _, _ := c.oldestLocked(stay)
 			if oldest == "" {
 				return
 			}
-			gone += c.locals[oldest].size
 			c.dropLocalLocked(oldest)
 		}
 	}
 	locals(false)
-	for gone < n && c.segLRU.Len() > 0 {
-		before := c.used
+	for c.leaving < n && c.segLRU.Len() > 0 {
 		c.dropLocked(c.segLRU.Back().Value.(*segment))
-		gone += before - c.used
 	}
 	if all {
 		locals(true)
 	}
-	return gone
+	return c.leaving, c.thrown
 }

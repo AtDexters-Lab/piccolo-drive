@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -122,7 +123,10 @@ type Handle struct {
 	class   int
 	mayEdit bool
 	of      *open
-	begun   atomic.Bool // the program has some of what is in there
+	begun   atomic.Bool  // the program has some of what is in there
+	noEnd   atomic.Int32 // how often a scanner still gets only a moment for the end
+	endAt   int64        // where it reads that
+	late    time.Time    // when it had not come; both are set before noEnd
 
 	mu     sync.Mutex
 	closed bool
@@ -348,7 +352,102 @@ func (h *Handle) Info(ctx context.Context) (Info, error) {
 	return is, nil // something else is there now, or nothing
 }
 
+// Prepare gets here what a virus scanner reads. Windows lets one look at a file
+// after we have opened it, and before the program gets it. It looks at two files
+// at a time, so if it had to wait for the box, everything else on this computer
+// would have to wait for it. What it wants was seen in Windows 11: the first 64 KB
+// of a film, also the last ones of most other files, and all of a program.
+//
+// This is as patient as a read, so it outlasts a short break of the line. But
+// Windows renames nothing while something is being opened. So it comes before
+// everything else, and it does not wait for a box that has been away for longer,
+// or for a sender who may have gone. If only the end is missing then, the program
+// gets the file, and the scanner gets no more than a moment for it.
+func (h *Handle) Prepare(ctx context.Context) error {
+	h.mu.Lock()
+	x, r := h.nowLocked()
+	h.mu.Unlock()
+	var f *File
+	var p string
+	var size, end int64
+	var arriving bool
+	var read func(context.Context, []byte, int64) (int, error)
+	switch {
+	case x != nil && x.changes():
+		i := x.info()
+		p, size, read = i.Path, i.Size, x.ReadAt
+	case r != nil:
+		f = r.File()
+		p, size, arriving = f.Path, f.Size, f.Arriving
+		read = func(ctx context.Context, b []byte, off int64) (int, error) { return h.d.C.Read(ctx, f, b, off) }
+	default:
+		return nil // it is on this computer
+	}
+	if !film(p) && size > scanned {
+		end = max(scanned, size-scanned)
+	}
+	limit := Patience
+	switch {
+	case h.d.T.away() > Patience:
+		limit = 2 * time.Second
+	case arriving:
+		limit = startWait
+	case f != nil && end > 0:
+		h.d.C.Ahead(f, end/blockSize, (size-1)/blockSize+1, wire.Waiting, nil) // both at once
+	}
+	now, cancel := context.WithTimeout(ctx, limit)
+	defer cancel() // then nobody asks for what has not come
+	if _, err := read(now, make([]byte, min(scanned, size)), 0); err != nil && now.Err() != nil {
+		if arriving && h.d.T.Live() {
+			return busy(p)
+		}
+		return context.Cause(now)
+	} // whoever reads it gets to see anything else that is wrong
+	if end == 0 {
+		return nil
+	}
+	if arriving {
+		now, cancel = context.WithTimeout(ctx, endWait)
+		defer cancel()
+	}
+	if _, err := read(now, make([]byte, size-end), end); err != nil && now.Err() != nil {
+		const page = 4096
+		h.endAt, h.late = (size+page-1)/page*page-scanned, time.Now()
+		h.noEnd.Store(2) // it tries twice, and then lets the program have the file
+	}
+	return nil
+}
+
+// While a file is still arriving, whoever sends it may have gone, or have 2 MB on
+// a slow line before the part we need.
+var (
+	startWait = 10 * time.Second // for its beginning
+	endWait   = 2 * time.Second  // and then for its end
+)
+
+// scanned is how much a virus scanner reads at once. It does that right after a
+// file was opened, unless Windows knows the file already.
+const (
+	scanned  = 64 << 10
+	scanWait = 10 * time.Second
+)
+
+// film reports whether p is something of which no scanner reads the end.
+func film(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".mov", ".mp4", ".m4v", ".m4a", ".cr3":
+		return true
+	}
+	return false
+}
+
 func (h *Handle) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
+	if h.noEnd.Load() > 0 && off == h.endAt && len(p) == scanned && time.Since(h.late) < scanWait && h.noEnd.Add(-1) >= 0 {
+		// It may have come meanwhile. The program itself can wait for it.
+		now, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		ctx = now
+	}
 	for try := 0; ; try++ {
 		x, r := h.where()
 		if x != nil {

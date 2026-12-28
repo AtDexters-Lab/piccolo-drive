@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -123,7 +124,10 @@ type request struct {
 const (
 	openKind  = 1
 	writeKind = 6
-	onlyOpen  = 1 // in the upper part of the options: do not make a new file
+
+	// in the upper part of the options
+	onlyOpen = 1 // do not make a new file
+	openOr   = 3 // make one if there is none; all others begin with an empty file
 )
 
 type operations struct {
@@ -371,7 +375,9 @@ func (v *Drive) attach(p volumeParams, trace string) error {
 		v.detach()
 		return fmt.Errorf("%s could not be used (%x)", v.letter, uint32(r))
 	}
-	if r, _, _ := l.start.Call(v.fs, 32); int32(r) < 0 {
+	// A program may open as many files at once as there are processors, and each of
+	// them can take a while.
+	if r, _, _ := l.start.Call(v.fs, uintptr(32+runtime.NumCPU())); int32(r) < 0 {
 		v.detach()
 		return fmt.Errorf("the drive did not start (%x)", uint32(r))
 	}

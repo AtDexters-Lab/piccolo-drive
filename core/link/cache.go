@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
@@ -26,6 +28,10 @@ const (
 	segBlocks = 64
 	segSize   = blockSize * segBlocks // parts are kept on disk in files of 16 MB
 	openSegs  = 96                    // how many of those stay open
+
+	// openWait is how long a read waits until one of them is open, before it asks
+	// the box instead.
+	openWait = 100 * time.Millisecond
 )
 
 // File is one version of one file on the box. Its content never changes; a
@@ -61,24 +67,37 @@ type Cache struct {
 	saves sync.Mutex    // one after the other writes the index
 	marks chan struct{} // something new has to stay
 
-	mu     sync.Mutex
-	hot    map[blockID]*list.Element // *hotBlock
-	hotLRU *list.List                // newest first
-	segs   map[segID]*list.Element   // *segment
-	segLRU *list.List
-	opened int
-	used   int64
-	locals map[string]*local
-	stays  map[string]stays // by folded path; see Disk.Stay
-	wants  map[blockID]*want
-	queue  [3][]*want
-	flying int
-	bytes  int64 // on their way right now
-	waits  int   // requests somebody is waiting for
-	meter  meter
-	stats  Stats
-	dirty  bool
-	closed bool
+	// Windows lets a virus scanner look at files before we may open them, and that
+	// scanner can be waiting for a part of a file on our drive. So nobody opens,
+	// closes or deletes a file while holding mu, and no read waits for that. What
+	// has to go comes into the trash.
+	mu       sync.Mutex
+	hot      map[blockID]*list.Element // *hotBlock
+	hotLRU   *list.List                // newest first
+	segs     map[segID]*list.Element   // *segment
+	segLRU   *list.List
+	opened   int
+	openings int            // files that are being opened
+	trash    []rubbish      // see throwLocked
+	emptying bool           // somebody does that
+	thrown   chan struct{}  // closed when all of it has gone; nil if there is nothing
+	leaving  int64          // what was given up here and still takes room on the disk
+	going    map[segID]bool // files that are still to be deleted, so nothing new gets their name
+	ended    bool           // Close has closed the files
+	over     atomic.Bool    // and it has waited long enough
+	used     int64
+	locals   map[string]*local
+	stays    map[string]stays // by folded path; see Disk.Stay
+	wants    map[blockID]*want
+	queue    [4][]*want // by class, and late
+	flying   int
+	bytes    int64 // on their way right now
+	waits    int   // requests somebody is waiting for
+	lates    int   // requests for what may not have arrived at the box; the others do not count them
+	meter    meter
+	stats    Stats
+	dirty    bool
+	closed   bool
 
 	writes chan diskWrite
 	stop   chan struct{}
@@ -106,11 +125,24 @@ type hotBlock struct {
 type segment struct {
 	id      segID
 	f       *os.File
+	opening chan struct{} // closed when somebody has opened f, or has failed to
+	since   time.Time     // when they began
+	size    int64         // what it took when it was given up
 	have    uint64
 	checked uint64 // parts whose checksum was compared since the program started
 	sums    [segBlocks]uint32
 	refs    int
 	dead    bool
+	gone    bool // the trash has it
+}
+
+// rubbish is a file of ours that has to be closed, and deleted if it has a name.
+type rubbish struct {
+	f    *os.File
+	name string
+	size int64
+	seg  *segment
+	done chan struct{}
 }
 
 // local is a complete file that was written on this computer. Reading it back
@@ -132,11 +164,19 @@ type stays struct{ Path, Ver string }
 // may be moving a hundred of them.
 var markWait = time.Second
 
+// late is the queue for what somebody waits for in a file that is still arriving.
+// The box answers when that part has arrived, which may be never. So these
+// requests must not take the places of others.
+const late = 3
+
 type want struct {
 	id      blockID
 	file    *File
 	class   int
+	queue   int
 	flying  bool
+	run     []*want // what is in the same request
+	stop    func()  // ends that
 	waiters int
 	tries   int
 	guess   *stream // the reader that guessed this part would be needed
@@ -158,7 +198,7 @@ func OpenCache(r *Remote, dir string, limit int64, run string) (*Cache, error) {
 		return nil, err
 	}
 	c := &Cache{r: r, dir: dir, run: run, limit: limit, hots: 384,
-		hot: map[blockID]*list.Element{}, hotLRU: list.New(), segs: map[segID]*list.Element{}, segLRU: list.New(),
+		hot: map[blockID]*list.Element{}, hotLRU: list.New(), segs: map[segID]*list.Element{}, segLRU: list.New(), going: map[segID]bool{},
 		locals: map[string]*local{}, stays: map[string]stays{}, wants: map[blockID]*want{}, writes: make(chan diskWrite, 256), marks: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.load()
@@ -201,15 +241,8 @@ func (c *Cache) read(ctx context.Context, f *File, p []byte, off int64, class in
 func (c *Cache) block(ctx context.Context, f *File, n int64, class int) ([]byte, error) {
 	id := blockID{f.Ver, n}
 	c.mu.Lock()
-	if e := c.hot[id]; e != nil {
-		c.hotLRU.MoveToFront(e)
-		b := e.Value.(*hotBlock).data
-		c.stats.Memory += int64(len(b))
-		c.mu.Unlock()
-		return b, nil
-	}
-	if b := c.fromDiskLocked(id, f); b != nil { // unlocks while it reads
-		c.stats.Disk += int64(len(b))
+	b, opened := c.nearLocked(id, f)
+	if b != nil {
 		c.mu.Unlock()
 		return b, nil
 	}
@@ -223,30 +256,59 @@ func (c *Cache) block(ctx context.Context, f *File, n int64, class int) ([]byte,
 		defer t.Stop()
 		long = t.C
 	}
-	select {
-	case <-w.done:
-	case <-ctx.Done():
-	case <-long: // even a preview should not wait for ever behind a long copy
-		c.mu.Lock()
-		c.wantLocked(f, n, wire.Waiting, nil)
-		c.dispatchLocked()
-		c.mu.Unlock()
+	answered := w.done
+	// The box may not have this version any more, while a file of ours that has it
+	// is still being opened. Then only that one can say no.
+	for answered != nil || w.err != nil && opened != nil {
 		select {
-		case <-w.done:
+		case <-answered:
+			answered = nil
+			continue
 		case <-ctx.Done():
+		case <-opened: // it may be quicker from here after all, and the box may be away
+			c.mu.Lock()
+			if b, opened = c.nearLocked(id, f); b != nil {
+				w.waiters--
+				c.mu.Unlock()
+				return b, nil
+			}
+			c.mu.Unlock()
+			continue
+		case <-long: // even a preview should not wait for ever behind a long copy
+			long = nil
+			c.mu.Lock()
+			c.wantLocked(f, n, wire.Waiting, nil)
+			c.dispatchLocked()
+			c.mu.Unlock()
+			continue
 		}
+		break
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	w.waiters--
-	if w.data != nil {
+	switch {
+	case w.data != nil:
 		c.stats.Fetched += int64(len(w.data))
 		return w.data, nil
-	}
-	if w.err != nil {
+	case w.err != nil && opened == nil:
 		return nil, w.err
 	}
+	c.abandonLocked(w)
 	return nil, context.Cause(ctx)
+}
+
+// abandonLocked is called when somebody goes who did not get this part. If they
+// were the last one, and the part has not arrived at the box, the request would
+// stay there for nothing. Anything else comes soon, and may be of use.
+func (c *Cache) abandonLocked(w *want) {
+	switch {
+	case !w.file.Arriving || w.err != nil || w.waiters > 0:
+	case !w.flying:
+		c.endLocked(w, nil, errors.New("not needed any more"))
+	case !slices.ContainsFunc(w.run, func(x *want) bool { return x.waiters > 0 }):
+		w.stop()
+	}
 }
 
 // Ahead asks for parts a program will probably want soon.
@@ -283,12 +345,20 @@ func (c *Cache) wantLocked(f *File, n int64, class int, guess *stream) *want {
 	if w == nil {
 		w = &want{id: id, file: f, class: class, guess: guess, done: make(chan struct{})}
 		c.wants[id] = w
-		c.queue[class] = append(c.queue[class], w)
+		c.queueLocked(w)
 	} else if class < w.class && !w.flying {
 		w.class, w.guess = class, nil
-		c.queue[class] = append(c.queue[class], w) // the older place in the queue is skipped later
+		c.queueLocked(w) // the older place in the queue is skipped later
 	}
 	return w
+}
+
+func (c *Cache) queueLocked(w *want) {
+	w.queue = w.class
+	if w.class == wire.Waiting && w.file.Arriving {
+		w.queue = late
+	}
+	c.queue[w.queue] = append(c.queue[w.queue], w)
 }
 
 // dispatchLocked starts as many requests as the line can use. More would only
@@ -298,60 +368,72 @@ func (c *Cache) dispatchLocked() {
 		return
 	}
 	target := c.meter.target()
-	for class := range c.queue {
-		for {
-			switch class {
-			case wire.Waiting:
-				if c.waits >= 24 {
-					return
-				}
-			case wire.Ahead:
-				if c.bytes >= target || c.flying >= 14 {
-					return
-				}
-			default:
-				if c.bytes >= target/3 || c.flying >= 6 || c.waits > 0 {
-					return
-				}
-			}
-			w := c.nextLocked(class)
+	for _, q := range [...]int{wire.Waiting, late, wire.Ahead, wire.Background} {
+		for c.mayLocked(q, target) {
+			w := c.nextLocked(q)
 			if w == nil {
 				break
 			}
-			run := c.runLocked(w, int(min(8, max(1, target/3/blockSize))))
+			most := min(8, max(1, target/3/blockSize))
+			if q == late {
+				most = 8 // all of a read, so it takes one place
+			}
+			run := c.runLocked(w, int(most))
 			var size int64
 			for _, x := range run {
-				x.flying = true
 				size += x.length()
 			}
-			c.flying++
-			c.bytes += size
-			if class == wire.Waiting {
+			switch q {
+			case late:
+				c.lates++
+			case wire.Waiting:
 				c.waits++
+				fallthrough
+			default:
+				c.flying++
+				c.bytes += size
 			}
 			c.stats.Requests++
-			go c.fetch(run, class)
+			ctx, stop := context.WithCancel(c.ctx)
+			for _, x := range run {
+				x.flying, x.run, x.stop = true, run, stop
+			}
+			go c.fetch(ctx, stop, run, q)
 		}
 	}
 }
 
-func (c *Cache) nextLocked(class int) *want {
-	q := c.queue[class]
+// mayLocked reports whether one more request from this queue may start.
+func (c *Cache) mayLocked(q int, target int64) bool {
+	switch q {
+	case wire.Waiting:
+		return c.waits < 24
+	case late:
+		return c.lates < 16 // the box answers one computer at most 64 at a time
+	case wire.Ahead:
+		return c.bytes < target && c.flying < 14
+	default:
+		return c.bytes < target/3 && c.flying < 6 && c.waits == 0
+	}
+}
+
+func (c *Cache) nextLocked(from int) *want {
+	q := c.queue[from]
 	for len(q) > 0 {
 		w := q[0]
 		q[0] = nil
 		q = q[1:]
-		if w.flying || w.class != class || c.wants[w.id] != w {
+		if w.flying || w.queue != from || c.wants[w.id] != w {
 			continue
 		}
 		if w.guess != nil && w.guess.dead.Load() && w.waiters == 0 {
 			c.endLocked(w, nil, errors.New("not needed any more"))
 			continue
 		}
-		c.queue[class] = q
+		c.queue[from] = q
 		return w
 	}
-	c.queue[class] = nil
+	c.queue[from] = nil
 	return nil
 }
 
@@ -360,7 +442,7 @@ func (c *Cache) runLocked(w *want, most int) []*want {
 	run := []*want{w}
 	for len(run) < most && run[len(run)-1].length() == blockSize {
 		x := c.wants[blockID{w.id.ver, w.id.n + int64(len(run))}]
-		if x == nil || x.flying || x.class > max(w.class, wire.Ahead) {
+		if x == nil || x.flying || x.class > max(w.class, wire.Ahead) || w.queue == late && x.queue != late {
 			break
 		}
 		run = append(run, x)
@@ -372,15 +454,20 @@ func (w *want) length() int64 { return lengthOf(w.file, w.id.n) }
 
 func lengthOf(f *File, n int64) int64 { return min(blockSize, f.Size-n*blockSize) }
 
-func (c *Cache) fetch(run []*want, class int) {
+func (c *Cache) fetch(ctx context.Context, stop context.CancelFunc, run []*want, q int) {
+	defer stop()
 	first := run[0]
 	from := first.id.n * blockSize
-	left := int64(0)
+	left, class := int64(0), q
 	for _, w := range run {
 		left += w.length()
 	}
+	to := from + left
+	if q == late {
+		left, class = 0, wire.Waiting
+	}
 	start := time.Now()
-	rc, now, err := c.r.Read(c.ctx, first.file.Path, first.id.ver, from, from+left, class)
+	rc, now, err := c.r.Read(ctx, first.file.Path, first.id.ver, from, to, class)
 	if err == nil && !first.file.Arriving {
 		c.mu.Lock()
 		c.meter.answered(time.Since(start))
@@ -395,9 +482,11 @@ func (c *Cache) fetch(run []*want, class int) {
 			}
 			break
 		}
-		left -= int64(len(b))
 		c.mu.Lock()
-		c.bytes -= int64(len(b))
+		if q != late {
+			left -= int64(len(b))
+			c.bytes -= int64(len(b))
+		}
 		c.stats.Net += int64(len(b))
 		c.meter.got(int64(len(b)), c.bytes)
 		// A short end would be wrong once the file has grown, and what is
@@ -422,10 +511,15 @@ func (c *Cache) fetch(run []*want, class int) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.flying--
-	c.bytes -= left
-	if class == wire.Waiting {
+	switch q {
+	case late:
+		c.lates--
+	case wire.Waiting:
 		c.waits--
+		fallthrough
+	default:
+		c.flying--
+		c.bytes -= left
 	}
 	if c.flying == 0 {
 		c.meter.idle()
@@ -455,20 +549,27 @@ func (c *Cache) failedLocked(w *want, err error) {
 	w.tries++
 	pause := min(3*time.Second, 150*time.Millisecond<<min(w.tries, 6))
 	w.class, w.guess = wire.Waiting, nil
-	time.AfterFunc(pause, func() {
+	var again func()
+	again = func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.wants[w.id] != w {
-			return
-		}
 		if w.waiters == 0 || c.closed {
 			c.endLocked(w, nil, err)
 			return
 		}
+		switch c.wants[w.id] {
+		case w:
+		case nil: // a longer one that took its place is done
+			c.wants[w.id] = w
+		default:
+			time.AfterFunc(pause, again)
+			return
+		}
 		w.flying = false
-		c.queue[wire.Waiting] = append(c.queue[wire.Waiting], w)
+		c.queueLocked(w)
 		c.dispatchLocked()
-	})
+	}
+	time.AfterFunc(pause, again)
 }
 
 func (c *Cache) keepHotLocked(id blockID, b []byte) {
@@ -484,9 +585,26 @@ func (c *Cache) keepHotLocked(id blockID, b []byte) {
 	}
 }
 
-// fromDiskLocked reads a part from this computer's disk. It gives the lock
-// away while it reads and has it again when it returns.
-func (c *Cache) fromDiskLocked(id blockID, file *File) []byte {
+// nearLocked returns a part that is on this computer. It gives the lock away
+// while it reads and has it again when it returns. If a file takes long to open,
+// it returns nothing yet, and what is closed when that has come to an end.
+func (c *Cache) nearLocked(id blockID, file *File) (b []byte, opened <-chan struct{}) {
+	if e := c.hot[id]; e != nil {
+		c.hotLRU.MoveToFront(e)
+		b = e.Value.(*hotBlock).data
+		c.stats.Memory += int64(len(b))
+		return b, nil
+	}
+	b, opened = c.fromDiskLocked(id, file)
+	c.stats.Disk += int64(len(b))
+	return b, opened
+}
+
+// fromDiskLocked is nearLocked for what is on this computer's disk.
+func (c *Cache) fromDiskLocked(id blockID, file *File) ([]byte, <-chan struct{}) {
+	if c.closed {
+		return nil, nil
+	}
 	want := min(blockSize, file.Size-id.n*blockSize)
 	if l := c.locals[id.ver]; l != nil {
 		l.refs++
@@ -499,22 +617,21 @@ func (c *Cache) fromDiskLocked(id blockID, file *File) []byte {
 		c.endLocalLocked(l)
 		if err == nil {
 			c.keepHotLocked(id, b)
-			return b
+			return b, nil
 		}
 		c.dropLocalLocked(id.ver)
 	}
 	e := c.segs[segID{id.ver, id.n / segBlocks}]
 	if e == nil {
-		return nil
+		return nil, nil
 	}
 	s, bit := e.Value.(*segment), uint64(1)<<(id.n%segBlocks)
 	if s.have&bit == 0 {
-		return nil
+		return nil, nil
 	}
 	c.segLRU.MoveToFront(e)
-	if err := c.openLocked(s, false); err != nil {
-		c.dropLocked(s)
-		return nil
+	if opened := c.openLocked(s, os.O_RDWR, openWait); s.f == nil || s.have&bit == 0 {
+		return nil, opened
 	}
 	s.refs++
 	sum, check := s.sums[id.n%segBlocks], s.checked&bit == 0
@@ -525,6 +642,9 @@ func (c *Cache) fromDiskLocked(id blockID, file *File) []byte {
 	c.mu.Lock()
 	s.refs--
 	if bad {
+		if !s.dead && s.have&bit != 0 {
+			c.used -= blockSize
+		}
 		s.have &^= bit
 		c.dirty = true
 		b = nil
@@ -533,44 +653,75 @@ func (c *Cache) fromDiskLocked(id blockID, file *File) []byte {
 		c.keepHotLocked(id, b)
 	}
 	c.endSegLocked(s)
-	return b
+	return b, nil
 }
 
-func (c *Cache) openLocked(s *segment, create bool) error {
+// openFile opens a file of the cache. Tests look at when it is called.
+var openFile = os.OpenFile
+
+// openLocked has the file of s opened, if it is not open. It gives the lock away
+// meanwhile, and does not wait for longer than limit after that has begun. If it
+// is not open then, it returns what is closed when that has come to an end.
+func (c *Cache) openLocked(s *segment, flag int, limit time.Duration) <-chan struct{} {
 	if s.f != nil {
 		return nil
 	}
-	flag := os.O_RDWR
-	if create {
-		flag |= os.O_CREATE
+	if s.opening == nil {
+		s.opening, s.since = make(chan struct{}), time.Now()
+		c.openings++
+		go c.open(s, flag)
 	}
-	f, err := os.OpenFile(filepath.Join(c.dir, s.id.file()), flag, 0o600)
+	opening, left := s.opening, limit-time.Since(s.since)
+	c.mu.Unlock()
+	t := time.NewTimer(left)
+	select {
+	case <-opening:
+	case <-t.C:
+	}
+	t.Stop()
+	c.mu.Lock()
+	return opening
+}
+
+func (c *Cache) open(s *segment, flag int) {
+	f, err := openFile(filepath.Join(c.dir, s.id.file()), flag, 0o600)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	close(s.opening)
+	s.opening = nil
+	c.openings--
 	if err != nil {
-		return err
+		c.dropLocked(s)
+		c.endSegLocked(s)
+		return
+	}
+	if c.ended {
+		c.throwLocked(rubbish{f: f})
+		return
 	}
 	s.f = f
 	c.opened++
 	for e := c.segLRU.Back(); e != nil && c.opened > openSegs; e = e.Prev() {
 		if x := e.Value.(*segment); x != s && x.f != nil && x.refs == 0 {
-			x.f.Close()
+			c.throwLocked(rubbish{f: x.f})
 			x.f = nil
 			c.opened--
 		}
 	}
-	return nil
+	c.endSegLocked(s) // it may have been given up meanwhile
 }
 
-// endSegLocked removes a segment that was given up while somebody read it.
+// endSegLocked removes a segment that was given up while somebody opened or read
+// it.
 func (c *Cache) endSegLocked(s *segment) {
-	if !s.dead || s.refs > 0 {
+	if !s.dead || s.gone || s.refs > 0 || s.opening != nil {
 		return
 	}
 	if s.f != nil {
-		s.f.Close()
-		s.f = nil
 		c.opened--
 	}
-	os.Remove(filepath.Join(c.dir, s.id.file()))
+	c.throwLocked(rubbish{f: s.f, name: filepath.Join(c.dir, s.id.file()), size: s.size, seg: s})
+	s.f, s.gone = nil, true
 }
 
 func (c *Cache) dropLocked(s *segment) {
@@ -580,10 +731,64 @@ func (c *Cache) dropLocked(s *segment) {
 	}
 	c.segLRU.Remove(e)
 	delete(c.segs, s.id)
-	c.used -= popcount(s.have) * blockSize
+	s.size = popcount(s.have) * blockSize
+	c.used -= s.size
+	c.leaving += s.size
 	c.dirty = true
-	s.dead = true
+	s.dead, c.going[s.id] = true, true
 	c.endSegLocked(s)
+}
+
+// throwLocked has r closed and deleted. As that can take long, somebody else does
+// it, one after the other: Windows deletes nothing that is still open.
+func (c *Cache) throwLocked(r rubbish) {
+	r.done = make(chan struct{})
+	c.trash, c.thrown = append(c.trash, r), r.done
+	if !c.emptying {
+		c.emptying = true
+		go c.empty()
+	}
+}
+
+func (c *Cache) empty() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for len(c.trash) > 0 {
+		r := c.trash[0]
+		c.trash = c.trash[1:]
+		c.mu.Unlock()
+		if r.f != nil {
+			r.f.Close()
+		}
+		if r.name != "" {
+			c.discard(r)
+		}
+		c.mu.Lock()
+		c.leaving -= r.size
+		if r.seg != nil {
+			delete(c.going, r.seg.id)
+		}
+		close(r.done)
+	}
+	c.trash, c.thrown, c.emptying = nil, nil, false
+}
+
+// discard deletes a file of ours. A virus scanner may have it open, so it tries
+// for a second. After that it goes on in the background, but only if the name
+// never comes back; anything else goes when the app is started again.
+func (c *Cache) discard(r rubbish) {
+	for range 20 {
+		if r.seg != nil && c.over.Load() {
+			return // there may be a new one with this name
+		}
+		if err := unlink(r.name); err == nil || errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if r.seg == nil {
+		remove(r.name)
+	}
 }
 
 func popcount(x uint64) int64 {
@@ -605,8 +810,8 @@ func (c *Cache) writer() {
 		case w := <-c.writes:
 			c.write(w)
 		case <-c.stop:
-			for len(c.writes) > 0 {
-				c.write(<-c.writes)
+			for stuck := false; len(c.writes) > 0 && !stuck; {
+				stuck = c.write(<-c.writes)
 			}
 			c.save()
 			return
@@ -623,9 +828,15 @@ func (c *Cache) writer() {
 	}
 }
 
-func (c *Cache) write(w diskWrite) {
+// write puts one part there. It reports whether its file could not be opened in
+// time; then the part stays in memory only.
+func (c *Cache) write(w diskWrite) (stuck bool) {
 	sid, bit := segID{w.id.ver, w.id.n / segBlocks}, uint64(1)<<(w.id.n%segBlocks)
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.going[sid] {
+		return false
+	}
 	var s *segment
 	if e := c.segs[sid]; e != nil {
 		s = e.Value.(*segment)
@@ -634,27 +845,27 @@ func (c *Cache) write(w diskWrite) {
 		c.segs[sid] = c.segLRU.PushFront(s)
 	}
 	if s.have&bit != 0 {
-		c.mu.Unlock()
-		return
+		return false
 	}
-	if err := c.openLocked(s, true); err != nil {
-		c.dropLocked(s)
-		c.mu.Unlock()
-		return
+	flag := os.O_RDWR
+	if s.have == 0 {
+		flag |= os.O_CREATE // a new one in place of one that has vanished would be full of zeros
+	}
+	if c.openLocked(s, flag, 2*time.Second); s.f == nil {
+		return s.opening != nil
 	}
 	s.refs++
 	c.mu.Unlock()
 	sum := crc32.Checksum(w.data, castagnoli)
 	_, err := s.f.WriteAt(w.data, w.id.n%segBlocks*blockSize)
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	s.refs--
 	if err != nil {
 		c.dropLocked(s)
 		c.endSegLocked(s)
-		return
+		return false
 	}
-	if !s.dead {
+	if !s.dead && s.have&bit == 0 {
 		s.have |= bit
 		s.checked |= bit
 		s.sums[w.id.n%segBlocks] = sum
@@ -665,6 +876,7 @@ func (c *Cache) write(w diskWrite) {
 	for c.used > c.limit && c.segLRU.Len() > 1 {
 		c.dropLocked(c.segLRU.Back().Value.(*segment))
 	}
+	return false
 }
 
 // Adopt keeps a complete file that was just sent to the box, so reading it
@@ -773,6 +985,7 @@ func (c *Cache) dropLocalLocked(ver string) {
 	if l := c.locals[ver]; l != nil {
 		delete(c.locals, ver)
 		l.dead = true
+		c.leaving += l.size
 		c.dirty = true
 		c.endLocalLocked(l)
 	}
@@ -780,8 +993,7 @@ func (c *Cache) dropLocalLocked(ver string) {
 
 func (c *Cache) endLocalLocked(l *local) {
 	if l.dead && l.refs == 0 && l.f != nil {
-		l.f.Close()
-		remove(l.name)
+		c.throwLocked(rubbish{f: l.f, name: l.name, size: l.size})
 		l.f = nil
 	}
 }
@@ -931,18 +1143,35 @@ func (c *Cache) Close() {
 	c.cancel()
 	close(c.stop)
 	<-c.done
+	c.tidy()
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.ended = true
 	for _, e := range c.segs {
 		if s := e.Value.(*segment); s.f != nil && s.refs == 0 {
-			s.f.Close()
+			c.throwLocked(rubbish{f: s.f})
 			s.f = nil
 		}
 	}
 	for _, l := range c.locals {
 		if l.f != nil && l.refs == 0 {
-			l.f.Close()
+			c.throwLocked(rubbish{f: l.f})
 			l.f = nil
+		}
+	}
+	c.mu.Unlock()
+	c.tidy()
+	c.over.Store(true)
+}
+
+// tidy waits until everything is opened, closed and deleted, but not for ever.
+// What is left over then the next start deletes.
+func (c *Cache) tidy() {
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		c.mu.Lock()
+		busy := c.openings > 0 || c.emptying
+		c.mu.Unlock()
+		if !busy {
+			return
 		}
 	}
 }

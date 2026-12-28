@@ -14,9 +14,11 @@ import (
 
 // What a program may do with a file, in the words of Windows.
 const (
+	readData        = 0x1
 	writeData       = 0x2 // in a folder: add a file
 	appendData      = 0x4 // in a folder: add a folder
 	writeMore       = 0x10
+	execute         = 0x20
 	deleteChild     = 0x40
 	writeAttributes = 0x100
 	deleteIt        = 0x10000

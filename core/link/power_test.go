@@ -28,6 +28,7 @@ var power struct {
 	went  map[string][]went            // by folder: what was deleted since anything was made safe there
 	busy  map[string]chan struct{}     // by folder: the computer's disk is done only after this
 	goes  map[string]func()            // by folder: called before anything is deleted there
+	opens map[string]func()            // by folder: called before a file of the cache is opened there
 	slow  map[string]time.Duration     // by folder: how long it takes until anything is safe there
 	waits map[string]int               // by folder: how many files are being made safe there right now
 	index map[string][]byte            // by folder: the last list of what is in the cache that was made safe
@@ -41,8 +42,17 @@ type went struct {
 
 func init() {
 	power.cuts, power.safe, power.went, power.busy, power.goes, power.slow = map[string]int{}, map[string]map[string][]byte{}, map[string][]went{}, map[string]chan struct{}{}, map[string]func(){}, map[string]time.Duration{}
-	power.waits, power.index = map[string]int{}, map[string][]byte{}
-	really, reallyGoes := flush, unlink
+	power.waits, power.index, power.opens = map[string]int{}, map[string][]byte{}, map[string]func(){}
+	really, reallyGoes, reallyOpens := flush, unlink, openFile
+	openFile = func(name string, flag int, perm fs.FileMode) (*os.File, error) {
+		power.Lock()
+		f := power.opens[filepath.Dir(name)]
+		power.Unlock()
+		if f != nil {
+			f()
+		}
+		return reallyOpens(name, flag, perm)
+	}
 	unlink = func(name string) error {
 		dir := filepath.Dir(name)
 		power.Lock()

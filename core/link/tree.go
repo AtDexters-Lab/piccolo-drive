@@ -29,6 +29,7 @@ type Tree struct {
 	mu     sync.Mutex
 	dirs   map[string]*folder // by folded path
 	live   bool               // the box is telling us about changes
+	lost   time.Time          // when it stopped doing that
 	hello  wire.Hello
 	gone   map[string]bool     // what we deleted, while the box may still list it
 	vacant map[string]*vacated // by folded path, see Vacate
@@ -96,6 +97,16 @@ func (t *Tree) Live() bool {
 	return t.live
 }
 
+// away is how long the box has not answered.
+func (t *Tree) away() time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.live {
+		return 0
+	}
+	return time.Since(t.lost)
+}
+
 // Watch calls f when somebody else changed a folder we know.
 func (t *Tree) Watch(f func(dir string, before, after []wire.Entry)) {
 	t.mu.Lock()
@@ -114,6 +125,9 @@ func (t *Tree) setLive(v bool) {
 	t.mu.Lock()
 	was := t.live
 	t.live = v
+	if was && !v {
+		t.lost = time.Now()
+	}
 	f := t.onLive
 	t.mu.Unlock()
 	if was != v && f != nil {

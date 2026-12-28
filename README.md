@@ -356,6 +356,18 @@ With six threads of a Ryzen 7 8845HS an hour of 4K takes about 40 minutes in H.2
   and less often while the box is away, and at once when anything else has got through.
 - Windows are told to look at a place again, never what somebody believed was
   there (`core/link/news.go`).
+- **No read on the drive may wait for Windows' virus scanner.** Before a program gets a file,
+  the scanner reads parts of it through our drive. Microsoft Defender looks at two files at a
+  time: while both wait for us, no program on that computer can open anything new. If we then
+  wait for a file of our own that Defender has to look at first, all of Windows stands still
+  until Defender gives up after 8 minutes. So the cache opens, closes and deletes its files
+  without holding its lock (`openLocked` and `throwLocked` in `core/link/cache.go`). A read asks
+  the box when that takes long, but what the box says is final only when our own file does not
+  have it either. And what the scanner reads is here before we answer the opening (`Prepare` in
+  `core/link/open.go`): the beginning of a film, the beginning and the end of anything else. It
+  does not look at what File Explorer and its helpers open, so those get no such treatment. To
+  see such a fault in a test, use files that Windows does not know: put them on a virtual disk
+  and connect it again in between.
 - File Explorer's own watch on a folder is dead for minutes after the drive was
   away. `SHChangeNotify` reaches it anyway.
 - Do not remove the WinFsp driver when the app is uninstalled. That closes File
@@ -417,6 +429,9 @@ all of it first, which is no use for a film of 16 GB.
 - Somebody else gives films other names while they wait here for their proxies, and one of them
   gets the name that another one had until then: A002 becomes A003, and then A001 becomes A002.
   Then one is left without a proxy, and the app does not name it.
+- Microsoft Defender reads programs on a disk nearly completely before they start, and also web
+  pages, XML and the like. Two of them at once over a slow line hold up all other programs until
+  they are here. Other virus scanners have not been tried.
 - While our app is being updated, the disks are away for a few seconds. Resolve found its films
   again after that, but stopped answering when the project was changed. So close it first.
 - **Power cuts at the box.** Use a disk with Btrfs, as `box/` does: it was right after 230 of
@@ -429,7 +444,9 @@ all of it first, which is no use for a film of 16 GB.
   other, first look whether it obeys, because one that refuses would make every save fail.
   `tools/truth.py` tells, but it writes over the disk, so only use it on an empty one.
 - One file bigger than the free space of C: cannot be saved.
-- What is still arriving can be read at once, but not changed in place.
+- What is still arriving can be read at once, but not changed in place. When its beginning has
+  not come after 10 seconds, it is "in use" for a program: Windows renames nothing while
+  something is being opened.
 - If a computer disappears while it is sending a new file, the half file stays there for 14
   days, marked as still arriving. After a minute anybody can delete it.
 - Changing a few bytes of a very large file makes the box copy all of it. Not on a

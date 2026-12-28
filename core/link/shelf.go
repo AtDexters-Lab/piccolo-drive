@@ -613,6 +613,10 @@ func (o *Opened) Info(ctx context.Context) (i Info, err error) {
 	return i, err
 }
 
+func (o *Opened) Prepare(ctx context.Context) error {
+	return o.u.pl.s.on(ctx, o.u, func(ctx context.Context, _ *Disk) error { return o.Handle.Prepare(ctx) })
+}
+
 func (o *Opened) ReadAt(ctx context.Context, p []byte, off int64) (n int, err error) {
 	ctx, done, err := o.u.pl.s.begin(ctx, o.u)
 	if err != nil {

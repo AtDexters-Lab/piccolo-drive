@@ -828,6 +828,13 @@ func (d *Draft) SetTime(ms int64) bool {
 	return true
 }
 
+// changes reports whether an older version still shows through.
+func (d *Draft) changes() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.base != nil
+}
+
 // ReadAt reads what was written here and, for a changed file, the older
 // version around it.
 func (d *Draft) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {

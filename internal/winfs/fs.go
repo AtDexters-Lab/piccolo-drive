@@ -504,6 +504,14 @@ func (v *Drive) openFile(p string, granted uint32, id *uintptr, out *openInfo) s
 		if v.hears != nil {
 			n.reader = v.hears(by.name, pid, i)
 		}
+		// No scanner looks at what File Explorer and its helpers open: more of their
+		// reads wait at once than it can have.
+		if r := v.lib.asked(); by.class == wire.Waiting && granted&(readData|execute) != 0 && r != nil && (r.Options>>24 == onlyOpen || r.Options>>24 == openOr) {
+			if err = n.h.Prepare(v.ctx); err != nil {
+				n.close()
+				return v.code("open", p, err)
+			}
+		}
 	}
 	v.opened(out, i)
 	*id = v.keep(n)
@@ -548,10 +556,14 @@ func (v *Drive) close(id uintptr) {
 	delete(v.open, id)
 	v.mu.Unlock()
 	if n != nil && n.h != nil {
-		n.h.Close()
-		if n.reader != nil {
-			n.reader.Close()
-		}
+		n.close()
+	}
+}
+
+func (n *node) close() {
+	n.h.Close()
+	if n.reader != nil {
+		n.reader.Close()
 	}
 }
 
