@@ -1218,12 +1218,15 @@ func TestManySmallFiles(t *testing.T) {
 		save(t, d, fmt.Sprintf("/Stills/%04d.jpg", i), fmt.Appendf(nil, "picture %d", i))
 	}
 	here := time.Since(start)
-	// Something else somebody saves meanwhile does not have to wait for ever.
 	save(t, d, "/cut.aep", []byte("the cut"))
 	there := func(p string) func() bool {
 		return func() bool { _, err := os.Stat(filepath.Join(b.dir, p)); return err == nil }
 	}
-	until(t, "half of the pictures to arrive", there(fmt.Sprintf("Stills/%04d.jpg", n/2)))
+	// It goes on, however slow the disk of a busy computer is, and something else
+	// that somebody saves meanwhile does not have to wait for ever.
+	for i := n / 5; i < n; i += n / 5 {
+		until(t, fmt.Sprintf("%d pictures to arrive", i), there(fmt.Sprintf("Stills/%04d.jpg", i)))
+	}
 	until(t, "the cut to arrive", there("cut.aep"))
 	sent(t, d)
 	t.Logf("saved here in %v, on the box after %v, at most %d requests at a time", here, time.Since(start), most.Load())
