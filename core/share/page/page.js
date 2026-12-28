@@ -299,7 +299,7 @@
   const placeOf = hash => { try { const p = hash.slice(1).split('/').map(decodeURIComponent).join('/'); return p[0] === '/' ? p.replace(/(.)\/+$/, '$1') : ''; } catch { return ''; } };
   let moves = 0;
   const route = async () => {
-    const my = ++moves, path = placeOf(location.hash) || start.path; let n = all.get(path);
+    const my = ++moves, path = placeOf(location.hash) || !me && DISK.first || start.path; let n = all.get(path);
     if (!n || n.dir && !n.items) {
       if (n && view.hidden) { here = n; picked = null; draw(); }
       try { await during(way(path)); } catch { if (my === moves) lost(); return; } // it goes on when the disk is back
@@ -313,7 +313,7 @@
     }
     const folder = n.dir ? n : n.up, moved = folder !== here;
     if (moved) { here = folder; picked = null; }
-    if (n.dir) { closeView(); draw(); if (moved) list.scrollTop = 0; } else { if (moved) draw(); showView(n); }
+    if (n.dir) { closeView(); draw(); if (moved) list.scrollTop = 0; if (!me && $('over').hidden) askName(); } else { if (moved) draw(); showView(n); }
     ahead(folder);
   };
   /* What is right inside the folders here is asked for now, so the next click needs no trip to the disk. */
@@ -365,11 +365,12 @@
   const showView = async n => {
     $('toast').hidden = true; // it would cover the film
     const again = shown !== n; if (again) stopMedia(); shown = n; view.hidden = false; $('shell').inert = true; $('menu').hidden = true; document.title = n.name;
-    $('vname').textContent = n.name; vfacts();
+    $('vname').textContent = n.name; vfacts(); $('vopen').hidden = !!me; // somebody new has not seen yet that there is a disk behind it
     const files = showing().filter(k => !k.dir), i = files.indexOf(n); $('vprev').hidden = i <= 0; $('vnext').hidden = i < 0 || i === files.length - 1; view.files = files;
     if (!again) return;
     const l = n.look; stage.replaceChildren(); $('player').hidden = true; $('bigplay').hidden = true; waiting(false);
     view.focus({ preventScroll: true });
+    if (n.kind === 'video' && poster(n)) { const i = photo(poster(n)); i.className = 'still'; stage.append(i); }
     if (!line.worker) { waiting(true); await line.soon(2500); if (shown !== n) return; waiting(false); }
     if (n.kind === 'video' || n.kind === 'sound') {
       waiting(true); const from = await sources(n); if (shown !== n) return;
@@ -390,12 +391,14 @@
     } else if (n.kind === 'project') { const its = PROGRAMS[ext(n)] || 'its own program'; cannot(n, l.format || 'A project file', `It opens in ${its}. ${WINDOWS ? 'With the disk in File Explorer you can work on it right from there.' : 'On a Windows computer you can work on it right from this disk.'}`); }
     else cannot(n, l.format || 'This opens on your computer', 'Browsers cannot show this kind of file. Download it, or open it in your own program.');
   };
+  const poster = n => has(n, 'p') ? small(n, 'p.jpg') : thumb(n);
   const play = (n, from) => {
     const film = n.kind === 'video'; let k = 0;
-    media = el(film ? 'video' : 'audio'); media.playsInline = true; media.preload = 'auto'; media.loop = n.look.len < 10; if (film && thumb(n)) media.poster = has(n, 'p') ? small(n, 'p.jpg') : thumb(n);
+    media = el(film ? 'video' : 'audio'); media.playsInline = true; media.preload = 'auto'; media.loop = n.look.len < 10; if (film && poster(n)) media.poster = poster(n);
+    media.muted = film && n.look.sound === false; // a film without sound may start by itself on a phone
     media.onplay = media.onpause = media.onended = playing;
     media.ontimeupdate = media.onloadedmetadata = () => { $('tcend').textContent = tc(long()); if (media?.paused) tick(); };
-    media.onwaiting = media.onstalled = () => { if (!media.paused && media.readyState < 3) waiting(true); }; media.onplaying = media.oncanplay = () => waiting(false);
+    media.onwaiting = media.onstalled = () => { if (!media.paused && media.readyState < 3) waiting(true); }; media.oncanplay = () => waiting(false); media.onplaying = () => { waiting(false); stage.querySelector('.still')?.remove(); };
     media.onseeking = () => waiting(true); media.onseeked = () => { waiting(false); if (drag) follow(); tick(); };
     let kept = 0;
     media.onerror = async () => {
@@ -417,7 +420,7 @@
   const swap = n => location.replace(location.pathname + '#' + encode(n.path));
   const leave = () => { if (pushed && !shown?.gone) { pushed = false; history.back(); } else swap(here); };
   const step = d => { const f = view.files, k = f[f.indexOf(shown) + d]; if (k) swap(k); };
-  $('vback').onclick = leave; $('vprev').onclick = () => step(-1); $('vnext').onclick = () => step(1); $('pp').onclick = toggle;
+  $('vopen').textContent = `Open ${DISK.disk}`; $('vback').onclick = $('vopen').onclick = leave; $('vprev').onclick = () => step(-1); $('vnext').onclick = () => step(1); $('pp').onclick = toggle;
   $('vfinder').onclick = useBox; $('vget').onclick = () => {
     const n = shown, r = $('vget').getBoundingClientRect(); if (!n.look.small) return get(n);
     menu(r.right, r.bottom + 6, [['get', 'Small copy', () => get(n, true), bytes(n.look.small)], ['get', 'Original', () => get(n), bytes(n.size)]], true);
@@ -660,5 +663,5 @@
 
   new ResizeObserver(() => { const p = phone(); if (p !== app.wasPhone) { app.wasPhone = p; if (!store.get('view')) view_ = p ? 'list' : 'grid'; draw(); } }).observe(app);
   if (location.hash && !placeOf(location.hash)) history.replaceState(null, '', location.pathname); // that part is for our app
-  faces(); route(); if (me) listen(); else askName();
+  faces(); route(); if (me) listen(); // the name is asked for when somebody comes to the folders
 })();

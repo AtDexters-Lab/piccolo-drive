@@ -136,6 +136,7 @@ type opening struct {
 	Key   string  `json:"key,omitempty"` // how our app recognises the disk
 	App   string  `json:"app,omitempty"` // where it can be had
 	Start string  `json:"start"`         // the folder it begins with
+	First string  `json:"first,omitempty"`
 	Dirs  []sight `json:"dirs"`
 }
 
@@ -161,8 +162,17 @@ func (s *Server) opening(who person) opening {
 		}
 	}
 	o.Start = begin.Path
+	if s.first() {
+		o.First = "/" + s.First
+	}
 	o.Dirs = s.sights(append(all, s.inside(who, begin)...))
 	return o
+}
+
+// first says whether there is something to see for somebody new.
+func (s *Server) first() bool {
+	fi, err := s.root.Stat(s.First)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 var goodHost = regexp.MustCompile(`^[A-Za-z0-9.:-]{1,253}$`)
@@ -171,13 +181,16 @@ var goodHost = regexp.MustCompile(`^[A-Za-z0-9.:-]{1,253}$`)
 // it may be asleep, and until it answers the browser can fetch the rest.
 func (s *Server) getPage(who person, w http.ResponseWriter, r *http.Request) error {
 	all, at := assets()
-	card := ""
+	card, title, about := "", s.name, "Open it to browse the folders and play the films."
+	if s.first() {
+		title, about = strings.TrimSuffix(path.Base(s.First), path.Ext(s.First)), "Watch it, then open the disk yourself."
+	}
 	if goodHost.MatchString(r.Host) {
 		if _, err := s.root.Stat(cardFile); err == nil {
 			card = `<meta property="og:image" content="https://` + r.Host + "/d/" + s.token + `/card.jpg">` + "\n" + `<meta name="twitter:card" content="summary_large_image">`
 		}
 	}
-	fill := strings.NewReplacer("{{a}}", at, "{{name}}", html.EscapeString(s.name), "{{card}}", card)
+	fill := strings.NewReplacer("{{a}}", at, "{{name}}", html.EscapeString(s.name), "{{title}}", html.EscapeString(title), "{{about}}", about, "{{card}}", card)
 	before, after, _ := strings.Cut(string(all["page.html"].plain), "{{data}}")
 	guardedPage(w)
 	h := w.Header()

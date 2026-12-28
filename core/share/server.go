@@ -40,6 +40,11 @@ type Server struct {
 
 	// App is where our app for Windows can be had. The page offers it.
 	App string
+
+	// First is the file that somebody new sees before anything else, such as
+	// "Films/Hello.mp4".
+	First string
+
 	// Direct lets browsers come straight to the box, past the relay. Without it
 	// everything goes through the relay.
 	Direct *direct.Host

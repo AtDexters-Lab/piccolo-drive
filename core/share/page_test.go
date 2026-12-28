@@ -119,6 +119,25 @@ func TestPage(t *testing.T) {
 	}
 }
 
+// Somebody new sees one file first, and the preview of the link speaks of it.
+func TestFirst(t *testing.T) {
+	d := newDisk(t)
+	if o := d.page("/d/key"); o.First != "" {
+		t.Errorf("nobody has chosen %q", o.First)
+	}
+	d.write("Footage/Hello & welcome.mp4", "x")
+	d.s.First = "Footage/Hello & welcome.mp4"
+	_, b := d.open("GET", "/d/key", nil)
+	if o := d.page("/d/key"); o.First != "/"+d.s.First || !strings.Contains(b, `og:title" content="Hello &amp; welcome"`) {
+		t.Errorf("%q, %.900s", o.First, b)
+	}
+	d.s.First = "Footage/gone.mp4"
+	_, b = d.open("GET", "/d/key", nil)
+	if o := d.page("/d/key"); o.First != "" || !strings.Contains(b, `og:title" content="Test disk"`) {
+		t.Errorf("it is not there: %q, %.900s", o.First, b)
+	}
+}
+
 func TestShown(t *testing.T) {
 	d := newDisk(t)
 	d.write("a page.html", "<script>alert(1)</script>")

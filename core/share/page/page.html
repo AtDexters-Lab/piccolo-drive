@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#e4e7df" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#12171a" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
-<meta property="og:title" content="{{name}}">
-<meta property="og:description" content="Open it to browse the folders and play the films.">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{about}}">
 {{card}}
 <link rel="icon" href="{{a}}/icon.svg" type="image/svg+xml">
 <link rel="preload" href="{{a}}/outfit.woff2" as="font" type="font/woff2" crossorigin>
@@ -102,6 +102,7 @@
     <button class="bigplay" id="bigplay" aria-label="Play" hidden><svg><use href="#i-play"/></svg></button>
     <button class="icon step" id="vprev" aria-label="Previous file"><svg><use href="#i-left"/></svg></button>
     <button class="icon step" id="vnext" aria-label="Next file"><svg><use href="#i-right"/></svg></button>
+    <button class="solid" id="vopen" hidden></button>
     <footer class="player" id="player" hidden>
       <button class="icon" id="pp" aria-label="Play"><svg><use href="#i-play"/></svg></button>
       <span class="tc" id="tc"></span>

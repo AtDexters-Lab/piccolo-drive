@@ -132,6 +132,8 @@ one packet in 2,000. Which setting the relays use towards visitors is not checke
 The link opens the disk as a file explorer, on phones too: folders, search, films that
 play at once, adding files, who else is here. The key is in the address, there are no
 cookies, and nothing on the page comes from anywhere else.
+With `piccolo-share -first FILE` somebody new sees that film before anything else, and is
+asked for a name only on the way to the folders.
 
 On a Windows computer "Open in File Explorer" starts our app with the link. With
 `piccolo-share -app URL` the page also offers the app: when nothing has opened after 2.5
