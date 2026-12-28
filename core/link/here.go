@@ -212,6 +212,12 @@ func (d *Disk) Save(ctx context.Context, p, name string) error {
 		}
 		d.O.elsewhere("", dir) // no program knows that it is there now
 	}
+	// A folder that gets another name here takes along what is in it by then. So
+	// we look for this one while none can.
+	if err := d.renaming.within(ctx); err != nil {
+		return err
+	}
+	defer d.renaming.Unlock()
 	p, err := d.free(ctx, p)
 	if err == nil {
 		err = d.O.bring(p, name)

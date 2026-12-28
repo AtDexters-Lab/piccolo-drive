@@ -327,6 +327,56 @@ func TestSave(t *testing.T) {
 	}
 }
 
+// A folder gets another name here while we put one file after another into it.
+// Each one goes along, or it is not put there. The old folder does not come back.
+func TestSaveWhileRenaming(t *testing.T) {
+	b := newBox(t, 4000, time.Millisecond)
+	raj, ctx := b.disk("raj", t.TempDir()), bg(t)
+	var mu sync.Mutex
+	want := map[string][]byte{}
+	for i := range 12 {
+		from, to := fmt.Sprintf("/from %d", i), fmt.Sprintf("/to %d", i)
+		for _, dir := range []string{from, from + "/Proxy"} {
+			if err := raj.Mkdir(ctx, dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var wg sync.WaitGroup
+		for k := range 24 {
+			wg.Go(func() {
+				for n := range 200 {
+					file := fmt.Sprintf("/Proxy/%d %d.mov", k, n)
+					x := []byte(from + file)
+					name := beside(t, raj, fmt.Sprint("ours ", k), x)
+					err := raj.Save(ctx, from+file, name)
+					if err == nil {
+						mu.Lock()
+						want[to[1:]+file] = x
+						mu.Unlock()
+						continue
+					}
+					if got, _ := os.ReadFile(name); !Is(err, wire.NotFound) || !bytes.Equal(got, x) {
+						t.Errorf("%s: %v, and where it was made there is %q", from+file, err, got)
+					}
+					return
+				}
+				t.Error("the folder is still there")
+			})
+		}
+		time.Sleep(3 * time.Millisecond)
+		if err := raj.Rename(ctx, from, to, false, wire.Waiting); err != nil {
+			t.Fatal(err)
+		}
+		wg.Wait()
+	}
+	sent(t, raj)
+	b.has(want)
+	if old, _ := filepath.Glob(filepath.Join(b.dir, "from *")); len(old) > 0 {
+		t.Errorf("%d folders are there again: %q", len(old), old)
+	}
+	t.Logf("%d files went along", len(want))
+}
+
 // At the moment when we put a file somewhere, a program here puts its own there.
 // That one stays, whoever was first, and it is what the program wrote.
 func TestSaveAtOnce(t *testing.T) {
