@@ -1254,6 +1254,47 @@ func TestPowerCutAfterACrash(t *testing.T) {
 	}
 }
 
+// A program goes on with a file that the box has all of by now, and the app is
+// killed before it has noted that. The box never hears of the last change, so
+// Raj's own computer must not show it either.
+func TestKilledWhileGoingOn(t *testing.T) {
+	stillWait = 100 * time.Millisecond
+	defer func() { stillWait = 5 * time.Second }()
+	b := newBox(t, 400, time.Millisecond)
+	first, home := t.TempDir(), t.TempDir()
+	raj := b.disk("raj", first)
+	ctx := bg(t)
+	save(t, raj, "/scene.mov", noise(1, 100<<10))
+	sent(t, raj)
+	h, err := raj.Open(ctx, "/scene.mov", true, wire.Waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Truncate(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.WriteAt(ctx, noise(2, 90<<10), 0); err != nil {
+		t.Fatal(err)
+	}
+	d := raj.O.At("/scene.mov")
+	until(t, "the box has all of it", func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.idle })
+	if _, err := h.WriteAt(ctx, []byte("new"), 1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(home, os.DirFS(first)); err != nil { // what is there when it is killed
+		t.Fatal(err)
+	}
+	b.cut(true)
+	killed(raj)
+	b.cut(false)
+	raj = b.disk("raj", home)
+	sent(t, raj)
+	got := readAll(t, raj, "/scene.mov")
+	if is, err := os.ReadFile(filepath.Join(b.dir, "scene.mov")); err != nil || !bytes.Equal(got, is) {
+		t.Errorf("Raj reads something else than the others: %q and %q, %v", got[1000:1003], is[1000:1003], err)
+	}
+}
+
 // Raj saves a document, and a moment later the box has it. Then the power goes,
 // before his computer has written down that the file need not be sent any more,
 // and before anything of it was safe there. The document stays on the box.

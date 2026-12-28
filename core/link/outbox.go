@@ -161,6 +161,7 @@ type Draft struct {
 	idle    bool          // the box has it exactly like this already, but a program has it open
 	rewrote bool          // parts the box has were changed since
 	later   bool          // it was changed after the box was told that this is all
+	behind  bool          // the newest note still speaks of an upload that the box has all of
 	found   bool          // this computer was started again, and the box has not said yet if it has all of it and perhaps something newer
 	blind   bool          // the same, and nobody knows which parts the box has in their newest form
 	again   bool          // a program opened it for writing since the box knows about it
@@ -707,14 +708,17 @@ func (d *Draft) begin(from, to int64) (*os.File, error) {
 		return nil, os.ErrClosed
 	}
 	d.writing = true
-	f, x, err := d.f, d.touchLocked(from, to), error(nil)
+	f, touched, behind, err := d.f, d.touchLocked(from, to), d.behind, error(nil)
 	d.mu.Unlock()
-	if x {
-		if err = d.note(sure); err != nil {
-			d.mu.Lock()
-			d.writing = false
-			d.mu.Unlock()
-		}
+	if touched {
+		err = d.note(sure)
+	} else if behind {
+		err = d.note(passing) // or after a crash the box would seem to have this change
+	}
+	if err != nil {
+		d.mu.Lock()
+		d.writing = false
+		d.mu.Unlock()
 	}
 	return f, err
 }
@@ -1737,6 +1741,7 @@ func (d *Draft) land(id string, l wire.Landed) (done bool) {
 		}
 		d.over, d.replace, d.entry, d.idle, d.apart = e.Ver, true, e, !changed, false
 		d.newLocked()
+		d.behind = true
 		for _, x := range d.fresh {
 			d.repeatLocked(x)
 		}
@@ -2302,6 +2307,9 @@ func (d *Draft) note(how int) error {
 		return err
 	}
 	d.safe, d.jotted = max(d.safe, edits), max(d.jotted, all)
+	if id == d.id {
+		d.behind = false
+	}
 	switch {
 	case how == passing:
 	case how != flushed:
