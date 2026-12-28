@@ -1074,7 +1074,13 @@ func TestSavingLikePrograms(t *testing.T) {
 					t.Helper()
 					save(t, d, tmp, []byte(text))
 					time.Sleep(pause)
-					if err := put(ctx, d); err != nil {
+					err := put(ctx, d)
+					if Is(err, wire.Exists) {
+						// Both saved within a few milliseconds: his program had just taken the
+						// old one away when hers wanted to. Hers says so, and she saves again.
+						err = put(ctx, d)
+					}
+					if err != nil {
 						t.Fatalf("saving %q: %v", text, err)
 					}
 				}
