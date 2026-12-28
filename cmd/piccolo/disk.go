@@ -196,9 +196,10 @@ func (d *drive) path(p string) string {
 	return d.letter + windowsPath(p)
 }
 
-func mount(s *link.Shelf, wanted string, refused func(winfs.Why, string)) (*drive, error) {
+func mount(s *link.Shelf, wanted string, o winfs.Options) (*drive, error) {
 	letter := freeLetter(wanted)
-	v, err := winfs.Mount(s, winfs.Options{Letter: letter, Label: "Piccolo", Log: log.Printf, Refused: refused})
+	o.Letter, o.Label, o.Log = letter, "Piccolo", log.Printf
+	v, err := winfs.Mount(s, o)
 	if err != nil {
 		return nil, err
 	}

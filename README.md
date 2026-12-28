@@ -233,6 +233,13 @@ itself, also when they arrive after the film is in the project (within a minute)
 project needs one click: Playback, Proxy Handling, Prefer Proxies. Premiere Pro wants to be shown
 them ("Attach Proxies"; not tried).
 
+When somebody waits for originals in Resolve although the proxies are there, our app says so and
+where to click. It changes nothing in Resolve. It can tell by what Resolve reads (`hint.go`): set
+to originals, it reads the beginning of a proxy and never its pictures. Set to proxies, it reads
+their pictures as soon as a film is added or a project opened, and the originals only for the
+finished film. What somebody only looks at in Resolve's Media Storage does not count, because
+Resolve always plays the originals there.
+
 Our app makes them (`core/small`) on the computer that adds a film, one after the other, while
 nobody else needs the processor. The others have the proxy long before the film itself, because
 small files are sent first. "Make proxies of films" in the app's menu switches it off.
@@ -261,8 +268,10 @@ small files are sent first. "Make proxies of films" in the app's menu switches i
 Tried on Dec 28 with the free Resolve 21.2.2 in Windows 11, with films made to look like those of
 a Sony, a GoPro, an iPhone, and with ProRes and XDCAM: Resolve took the proxies and showed the
 same picture as with the original, at three places in each. It took those of films with 50 to 120
-pictures a second too, but not that of a Sony film with 240, where it reads another timecode. Not
-tried: films from real cameras.
+pictures a second too, but not that of a Sony film with 240, where it reads another timecode. Over
+a line of 30 Mbit/s the note about unused proxies came 8 to 12 seconds after films were added to a
+new project. It did not come over a line of 300, nor with the proxies in use, nor while a finished
+film was made. Not tried: films from real cameras.
 With six threads of a Ryzen 7 8845HS an hour of 4K takes about 40 minutes in H.264 and H.265, and
 20 in ProRes.
 

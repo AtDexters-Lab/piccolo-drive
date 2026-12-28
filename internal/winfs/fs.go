@@ -37,6 +37,7 @@ type Drive struct {
 	slow   time.Duration
 
 	refused func(why Why, path string)
+	hears   func(program string, id int, i link.Info) Reader
 
 	mu      sync.RWMutex
 	open    map[uintptr]*node
@@ -60,7 +61,8 @@ type Drive struct {
 
 // node is one opening of a file or folder by a program.
 type node struct {
-	h *link.Opened // nil for a folder
+	h      *link.Opened // nil for a folder
+	reader Reader       // may be nil
 
 	mu   sync.Mutex
 	path string       // of a folder
@@ -80,6 +82,16 @@ type Options struct {
 	// Refused hears when a person tries something that cannot be. Windows'
 	// own words for that are hard to understand.
 	Refused func(why Why, path string)
+
+	// Opened hears which program opens a file; id is the number of the process. What
+	// it returns hears of what the program reads there. That may be nil.
+	Opened func(program string, id int, i link.Info) Reader
+}
+
+// Reader hears of a file that a program has open.
+type Reader interface {
+	Read(began time.Time, off int64) // something from there has come, for which the program has waited since then
+	Close()
 }
 
 // Why something was refused.
@@ -92,7 +104,7 @@ const (
 
 // Mount makes the drive appear. It returns when programs can use it.
 func Mount(d *link.Shelf, o Options) (*Drive, error) {
-	v := &Drive{d: d, letter: o.Letter, began: time.Now(), open: map[uintptr]*node{}, log: o.Log, refused: o.Refused, slow: o.Slow, ended: make(chan struct{})}
+	v := &Drive{d: d, letter: o.Letter, began: time.Now(), open: map[uintptr]*node{}, log: o.Log, refused: o.Refused, hears: o.Opened, slow: o.Slow, ended: make(chan struct{})}
 	if v.log == nil {
 		v.log = func(string, ...any) {}
 	}
@@ -432,7 +444,7 @@ func (v *Drive) rightsOf(p string, attr *uint32, list unsafe.Pointer, size *uint
 		if p == "/" {
 			why, no = OnlyDisks, r.Options>>24 != onlyOpen
 		}
-		if _, class := v.program(); no && class == wire.Background {
+		if _, by := v.program(); no && by.class == wire.Background {
 			go v.refused(why, i.Path)
 		}
 	}
@@ -461,17 +473,16 @@ func (v *Drive) setRights(id uintptr) status {
 	return v.code("set rights of", i.Path, err)
 }
 
-func (v *Drive) program() (name string, class int) {
+// program tells which program the current request comes from.
+func (v *Drive) program() (id int, s seen) {
 	pid, _, _ := v.lib.process.Call()
-	if v.slow > 0 {
-		name = Program(int(uint32(pid)))
-	}
-	return name, v.who.class(int(uint32(pid)))
+	id = int(uint32(pid))
+	return id, v.who.look(id)
 }
 
 func (v *Drive) openFile(p string, granted uint32, id *uintptr, out *openInfo) status {
-	name, class := v.program()
-	defer v.timed("open", p, name)()
+	pid, by := v.program()
+	defer v.timed("open", p, by.name)()
 	ctx, cancel := v.soon(p)
 	defer cancel()
 	p = v.real(ctx, p)
@@ -484,11 +495,14 @@ func (v *Drive) openFile(p string, granted uint32, id *uintptr, out *openInfo) s
 	}
 	n := &node{path: i.Path}
 	if !i.Dir {
-		if n.h, err = v.d.Open(ctx, i.Path, i.Mine() && granted&(writeData|appendData) != 0, class); err != nil {
+		if n.h, err = v.d.Open(ctx, i.Path, i.Mine() && granted&(writeData|appendData) != 0, by.class); err != nil {
 			return v.where(ctx, "open", p, err)
 		}
 		if now, err := n.h.Info(ctx); err == nil {
 			i = now
+		}
+		if v.hears != nil {
+			n.reader = v.hears(by.name, pid, i)
 		}
 	}
 	v.opened(out, i)
@@ -497,8 +511,8 @@ func (v *Drive) openFile(p string, granted uint32, id *uintptr, out *openInfo) s
 }
 
 func (v *Drive) create(p string, options uint32, id *uintptr, out *openInfo) status {
-	name, class := v.program()
-	defer v.timed("create", p, name)()
+	_, by := v.program()
+	defer v.timed("create", p, by.name)()
 	ctx, cancel := v.soon(p)
 	defer cancel()
 	p = path.Join(v.real(ctx, path.Dir(p)), path.Base(p))
@@ -507,7 +521,7 @@ func (v *Drive) create(p string, options uint32, id *uintptr, out *openInfo) sta
 	if options&1 != 0 {
 		err = v.d.Mkdir(ctx, p)
 	} else {
-		n.h, err = v.d.Create(ctx, p, class)
+		n.h, err = v.d.Create(ctx, p, by.class)
 	}
 	if err != nil {
 		if s := v.code("create", p, err); s != notFound {
@@ -535,6 +549,9 @@ func (v *Drive) close(id uintptr) {
 	v.mu.Unlock()
 	if n != nil && n.h != nil {
 		n.h.Close()
+		if n.reader != nil {
+			n.reader.Close()
+		}
 	}
 }
 
@@ -564,7 +581,11 @@ func (v *Drive) read(id uintptr, b []byte, off int64) status {
 	}
 	return v.later("read", func(ctx context.Context, _ *fileInfo) (int, status) {
 		defer v.timed("read", n.path, off, len(b))()
+		began := time.Now()
 		got, err := n.h.ReadAt(ctx, b, off)
+		if got > 0 && n.reader != nil {
+			n.reader.Read(began, off)
+		}
 		switch {
 		case err == nil, got > 0 && errors.Is(err, io.EOF):
 			return got, ok

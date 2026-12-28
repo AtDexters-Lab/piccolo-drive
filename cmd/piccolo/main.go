@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/link"
+	"github.com/AtDexters-Lab/piccolo-drive/core/small"
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 	"github.com/AtDexters-Lab/piccolo-drive/internal/win"
 	"github.com/AtDexters-Lab/piccolo-drive/internal/winfs"
@@ -164,7 +165,10 @@ func (a *app) show() error {
 	if a.drive != nil {
 		return nil
 	}
-	d, err := mount(a.shelf, a.set.Letter, func(why winfs.Why, p string) { win.Do(func() { a.refused(why, p) }) })
+	d, err := mount(a.shelf, a.set.Letter, winfs.Options{
+		Refused: func(why winfs.Why, p string) { win.Do(func() { a.refused(why, p) }) },
+		Opened:  a.opened(),
+	})
 	if err != nil {
 		log.Printf("showing the drive: %v", err)
 		return err
@@ -528,6 +532,26 @@ func (a *app) refused(why winfs.Why, p string) {
 		a.tray.Say(name+" is a whole disk", "It cannot be deleted or renamed here. To take it out of this drive, click the Piccolo icon next to the clock with the right mouse button.", nil)
 	default:
 		a.tray.Say(name+" cannot be changed", "It is one of the original files on "+disk+". You can open and copy them, but not delete or rename them.", nil)
+	}
+}
+
+// opened returns what looks out for somebody who waits for films in DaVinci Resolve
+// although they have proxies. Resolve does not use them in a new project, until
+// somebody tells it to.
+func (a *app) opened() func(program string, id int, i link.Info) winfs.Reader {
+	h := small.NewHint(func(string) {
+		log.Printf("Resolve is not using the proxies")
+		win.Do(func() {
+			a.tray.Say("Resolve is not using the proxies", "They are ready and play more smoothly. In Resolve, choose Playback > Proxy Handling > Prefer Proxies.", nil)
+		})
+	})
+	return func(program string, id int, i link.Info) winfs.Reader {
+		if strings.EqualFold(program, "Resolve.exe") {
+			if l := h.Open(id, i.Path, i.Size); l != nil {
+				return l
+			}
+		}
+		return nil
 	}
 }
 

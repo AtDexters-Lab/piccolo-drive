@@ -51,6 +51,7 @@ type processes struct {
 }
 
 type seen struct {
+	name  string // its file
 	class int
 	at    time.Time
 }
@@ -65,24 +66,25 @@ var looking = map[string]bool{
 // above.
 var scanning = map[string]bool{"msmpeng.exe": true, "mssense.exe": true, "smartscreen.exe": true, "system": true}
 
-func (ps *processes) class(pid int) int {
+func (ps *processes) look(pid int) seen {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	if s, ok := ps.m[pid]; ok && time.Since(s.at) < 20*time.Second {
-		return s.class
+		return s
 	}
-	class, session, name := wire.Waiting, uint32(0), strings.ToLower(Program(pid))
+	s := seen{Program(pid), wire.Waiting, time.Now()}
+	session, name := uint32(0), strings.ToLower(s.name)
 	service := pid > 0 && windows.ProcessIdToSessionId(uint32(pid), &session) == nil && session == 0
 	if looking[name] {
-		class = wire.Background
+		s.class = wire.Background
 	} else if service || scanning[name] {
-		class = link.Scan
+		s.class = link.Scan
 	}
 	if ps.m == nil || len(ps.m) > 500 {
 		ps.m = map[int]seen{}
 	}
-	ps.m[pid] = seen{class, time.Now()}
-	return class
+	ps.m[pid] = s
+	return s
 }
 
 // Program returns the file name of a running program.
