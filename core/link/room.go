@@ -47,6 +47,21 @@ func (r *room) fits(n int64) bool {
 	return r.left >= n
 }
 
+// clear is the same, but what is not needed here makes way first.
+func (r *room) clear(n int64) bool {
+	if r.free == nil {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.at = time.Time{}
+	if r.lookLocked(); r.left < n && r.c.shrink(n-r.left, false) > 0 {
+		r.at = time.Time{}
+		r.lookLocked()
+	}
+	return r.left >= n
+}
+
 // take waits until n more bytes can be written for d.
 func (r *room) take(ctx context.Context, d *Draft, n int64) error {
 	if r.free == nil {
@@ -158,24 +173,31 @@ func (c *Cache) Size() int64 {
 }
 
 // Shrink forgets at least n bytes, if there are so many: first the files that
-// were just sent, then what was not read for the longest time.
-func (c *Cache) Shrink(n int64) (gone int64) {
+// were just sent, then what was not read for the longest time, and last the
+// files that are still needed here.
+func (c *Cache) Shrink(n int64) int64 { return c.shrink(n, true) }
+
+func (c *Cache) shrink(n int64, all bool) (gone int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for gone < n && len(c.locals) > 0 {
-		oldest := ""
-		for v, l := range c.locals {
-			if oldest == "" || l.used.Before(c.locals[oldest].used) {
-				oldest = v
+	locals := func(stay bool) {
+		for gone < n {
+			oldest, _, _ := c.oldestLocked(stay)
+			if oldest == "" {
+				return
 			}
+			gone += c.locals[oldest].size
+			c.dropLocalLocked(oldest)
 		}
-		gone += c.locals[oldest].size
-		c.dropLocalLocked(oldest)
 	}
+	locals(false)
 	for gone < n && c.segLRU.Len() > 0 {
 		before := c.used
 		c.dropLocked(c.segLRU.Back().Value.(*segment))
 		gone += before - c.used
+	}
+	if all {
+		locals(true)
 	}
 	return gone
 }

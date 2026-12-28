@@ -6,10 +6,12 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/link"
+	"github.com/AtDexters-Lab/piccolo-drive/core/small"
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 )
 
@@ -20,6 +22,7 @@ type Disk struct {
 	Live  bool // its box answers now
 	Err   error
 	link.Sending
+	Small small.Status
 }
 
 // Incomplete reports whether a link has lost its end. That is where it says
@@ -73,6 +76,58 @@ func (d Disk) Line() string {
 		return "Sending " + what + left(d.Left, d.Rate)
 	}
 	return "Everything is on the disk"
+}
+
+// Proxies says in one line how the small copies of films are doing. Proxies is
+// what editing programs call them. It is empty when there is nothing to say.
+func (d Disk) Proxies() string {
+	switch s := d.Small; {
+	case s.All == 0:
+		return ""
+	case s.All == 1 && s.Ready == 1:
+		return "1 proxy is ready"
+	case s.All == s.Ready:
+		return fmt.Sprintf("%d proxies are ready", s.All)
+	case s.All == 1 && s.Now != "":
+		return fmt.Sprintf("Making a proxy of %s, %d%%", Short(path.Base(s.Now), 40), int(100*s.Part))
+	default:
+		return fmt.Sprintf("Proxies: %d of %d ready", s.Ready, s.All)
+	}
+}
+
+// NoProxies says how many films cannot have one, if there are any, and which and
+// why.
+func (d Disk) NoProxies() (line, which string) {
+	n := len(d.Small.Not)
+	switch n {
+	case 0:
+		return "", ""
+	case 1:
+		line = "1 film has no proxy"
+	default:
+		line = fmt.Sprintf("%d films have no proxy", n)
+	}
+	for i, x := range d.Small.Not {
+		if i == 9 && n > 10 {
+			which += fmt.Sprintf("and %d more\n", n-i)
+			break
+		}
+		why := "it cannot be read"
+		if errors.Is(x.Err, small.ErrUnknown) {
+			why = "unknown kind of film"
+		} else if errors.Is(x.Err, small.ErrClear) {
+			why = "parts of it are transparent"
+		} else if errors.Is(x.Err, link.ErrNotHere) {
+			why = "no longer on this computer"
+		} else if errors.Is(x.Err, link.ErrFull) {
+			why = "not enough room on this computer"
+		}
+		which += Short(strings.ReplaceAll(x.Path[1:], "/", `\`), 50) + ": " + why + "\n"
+	}
+	if n == 1 {
+		return line, which + "\nThe film itself is on the disk like all others."
+	}
+	return line, which + "\nThe films themselves are on the disk like all others."
 }
 
 func left(n int64, rate float64) string {

@@ -62,6 +62,8 @@ type Outbox struct {
 	held   int          // files that have to wait for the next start; set there
 	event  func(Event)
 	untold []Event // nobody was listening yet
+	follow func(from, to string)
+	wrote  atomic.Int64 // when a program here has last written something
 
 	// What programs are to be told, one after the other and while nothing is
 	// held. Adding to it never waits.
@@ -123,6 +125,7 @@ type Draft struct {
 	// waits for it while holding mu.
 	mu      sync.Mutex
 	id      string   // the name of the upload on the box
+	stay    bool     // it is still needed here after it was sent; see Disk.Stay
 	former  []string // names it had there before; they go once it is there under this one, unless the box has all of one
 	path    string
 	strange bool // somebody else has put it there, and no program here has read it there since; see means
@@ -266,6 +269,9 @@ func (o *Outbox) hear() {
 // elsewhere tells programs that a file of ours is not at from any more, but at
 // to. Either can be "".
 func (o *Outbox) elsewhere(from, to string) {
+	if from != "" && to != "" {
+		o.done(from, to)
+	}
 	o.say(func() {
 		for _, p := range []string{from, to} {
 			if p != "" {
@@ -354,6 +360,7 @@ type savedDraft struct {
 	Now     *shape   `json:"now,omitempty"`   // what it is as long as this computer runs, if that is not the same
 	Stale   bool     `json:"stale,omitempty"` // see Draft
 	Found   bool     `json:"found,omitempty"` // see Draft
+	Stay    bool     `json:"stay,omitempty"`
 }
 
 // shape is what a file consists of: what programs wrote here, and how much of
@@ -427,6 +434,7 @@ func (o *Outbox) reload() error {
 	keep, over, held := map[string]bool{}, map[string]bool{}, map[string]error{}
 	newest, notes := map[string]savedDraft{}, map[string][]note{}
 	soon := time.Now().Add(2 * time.Second)
+	ended := o.ended()
 	for _, n := range names {
 		file, rest, _ := strings.Cut(n.Name(), ".")
 		number, kind, _ := strings.Cut(rest, ".")
@@ -452,9 +460,12 @@ func (o *Outbox) reload() error {
 	// The latest comes last, so it is the one to be seen if two have the same name.
 	for _, x := range slices.SortedFunc(maps.Values(newest), func(a, b savedDraft) int { return cmp.Compare(a.Count, b.Count) }) {
 		file := x.File
-		if held[file] != nil {
-			continue
+		if held[file] != nil || o.c.Holds(filepath.Join(o.dir, file+".data")) {
+			continue // if the cache has it, the box has all of it, and only its notes were still to go
 		}
+		// After a power cut the box may have something newer than what is here,
+		// also after further starts, until it has said what it has.
+		doubt := x.Found || x.Count > ended && (x.Run != o.run || o.run == "")
 		var end int64
 		f, err := patiently(soon, func() (f *os.File, err error) {
 			if f, err = os.OpenFile(filepath.Join(o.dir, file+".data"), os.O_RDWR, 0o600); err != nil {
@@ -490,10 +501,7 @@ func (o *Outbox) reload() error {
 		d.end = end
 		d.id, d.former = x.ID, x.Former
 		d.size, d.high, d.mtime, d.timeSet, d.dirty, d.base, d.keep, d.over, d.replace = s.Size, s.Size, x.MTime, true, s.Dirty, s.Base, s.Keep, x.Over, x.Replace
-		// After a power cut the box may have something newer than what is here,
-		// also after further starts, until it has said what it has.
-		d.found = x.Found || x.Run != o.run || o.run == ""
-		d.firm, d.stale = x.Firm, x.Stale || d.found
+		d.firm, d.found, d.stale, d.stay = x.Firm, doubt, x.Stale || doubt, x.Stay
 		d.created, d.noted = time.Now().Add(-time.Hour), time.Now()
 		d.safe = d.edits - 1 // if only the app was started again, some of it may not be safe yet
 		for _, y := range notes[file] {
@@ -1754,6 +1762,10 @@ func (d *Draft) land(id string, l wire.Landed) (done bool) {
 	o.putLocked(d, "")
 	size, mtime, retime := d.size, d.mtime, d.mtime != d.asTime && d.timeSet && !d.away
 	d.landed, d.entry = true, e
+	stay := d.stay
+	if stay {
+		o.c.stay(p, e.Ver)
+	}
 	whole := !d.stale && size == e.Size && (d.base == nil || d.keep == 0 || len(d.dirty.Gaps(0, d.size)) == 0)
 	f := d.f
 	d.f = nil
@@ -1777,6 +1789,10 @@ func (d *Draft) land(id string, l wire.Landed) (done bool) {
 		remove(f.Name())
 	}
 	o.remember() // as long as there is a note, all of this happens again after a start
+	if stay {
+		o.c.save()
+		flush(filepath.Join(o.c.dir, "index")) // from now on nothing else says that it is needed here
+	}
 	d.forget()
 	return true
 }
@@ -2112,10 +2128,11 @@ func (o *Outbox) Move(ctx context.Context, d *Draft, to, over string, replace, q
 	if done {
 		return from, errDone
 	}
+	var there wire.Entry
 	if seen != "" {
 		// If the box has an older version, that one moves too, and we replace
 		// it in its new place.
-		_, err = o.r.Move(ctx, Moving{from, to, seen, over, replace, true, quiet})
+		there, err = o.r.Move(ctx, Moving{from, to, seen, over, replace, true, quiet})
 		if Is(err, wire.NotFound) || Is(err, wire.Newer) {
 			// The box has nothing of it, or only what somebody else has put
 			// there since. So it starts over in the new place, and does not
@@ -2145,6 +2162,10 @@ func (o *Outbox) Move(ctx context.Context, d *Draft, to, over string, replace, q
 	o.putLocked(d, fold(to))
 	d.mu.Unlock()
 	o.mu.Unlock()
+	if there.Name != "" {
+		o.t.Put(path.Dir(to), there) // or what was there comes back when this one is complete
+	}
+	o.c.moved(from, to, "")              // before it can be complete, and has to stay as a normal file
 	o.soon(ctx, func() { d.note(sure) }) // before the program hears that it is done, and before what was there goes
 	d.poke()
 	return from, nil
@@ -2286,7 +2307,7 @@ func (d *Draft) note(how int) error {
 	}
 	d.numbers++
 	n, id, all := d.numbers, d.id, d.edits
-	x := savedDraft{d.file, d.id, d.path, d.mtime, d.over, d.replace, d.rewrote, d.former, n, d.o.count.Load(), d.o.run, d.firm, d.shapeLocked(), d.stale, d.found}
+	x := savedDraft{d.file, d.id, d.path, d.mtime, d.over, d.replace, d.rewrote, d.former, n, d.o.count.Load(), d.o.run, d.firm, d.shapeLocked(), d.stale, d.found, d.stay}
 	switch {
 	case d.idle:
 		x.Firm, x.Now = nil, nil // the box has it exactly like this
@@ -2494,20 +2515,55 @@ func (o *Outbox) Close() {
 	<-settled
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	safe := o.held == 0 // nobody has looked at those since the last start
 	for _, d := range o.drafts {
 		d.settle(flushed)
 		d.mu.Lock()
+		safe = safe && d.safe == d.edits && d.noted.IsZero()
 		if d.f != nil {
 			d.f.Close()
 		}
 		d.mu.Unlock()
 	}
+	if safe {
+		o.ending()
+	}
+}
+
+// ending writes down that the app has ended in good order: all of what its
+// notes say is here, and the box has nothing newer.
+func (o *Outbox) ending() {
+	f, err := os.Create(filepath.Join(o.dir, "ended"))
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if _, err = fmt.Fprint(f, o.count.Load()); err == nil {
+		flushNote(f)
+	}
+}
+
+// ended returns the highest count that notes from before such an end have. That
+// is good for this one start: no power cut brings it back later.
+func (o *Outbox) ended() int64 {
+	f, err := os.OpenFile(filepath.Join(o.dir, "ended"), os.O_RDWR, 0o600)
+	if err != nil {
+		return -1
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(f)
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil || f.Truncate(0) != nil || flushNote(f) != nil {
+		return -1
+	}
+	o.count.Store(max(o.count.Load(), n+1)) // all others are from after this start
+	return n
 }
 
 // settle writes a note if there is anything that is not safe.
 func (d *Draft) settle(how int) {
 	d.mu.Lock()
-	missing := d.safe < d.edits
+	missing := d.safe < d.edits || !d.noted.IsZero()
 	d.mu.Unlock()
 	if missing {
 		d.note(how)

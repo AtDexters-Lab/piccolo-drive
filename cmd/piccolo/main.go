@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -50,7 +51,7 @@ func main() {
 	defer closeLog()
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("the app ended by a mistake: %v", r)
+			log.Printf("the app ended by a mistake: %v\n%s", r, debug.Stack())
 			panic(r)
 		}
 	}()
@@ -136,7 +137,7 @@ func (a *app) quit() { a.ending(); win.Quit() }
 
 // begin uses a disk. It gets its folder at once.
 func (a *app) begin(s saved, l string) *disk {
-	x := &disk{id: s.ID, link: l, name: a.set.Name, device: a.set.Device, place: a.shelf.Add(s.Name)}
+	x := &disk{id: s.ID, link: l, name: a.set.Name, device: a.set.Device, place: a.shelf.Add(s.Name), films: !a.set.NoProxies}
 	x.state.Name = s.Name
 	x.news = func() { win.Do(func() { a.changed(x) }) }
 	x.told = func(e link.Event) { win.Do(func() { a.event(x, e) }) }
@@ -236,6 +237,15 @@ func (a *app) menu() (all []win.Item) {
 			add(win.Item{Text: s.Name, Do: folder})
 		}
 		add(win.Item{Text: s.Line()})
+		if p := s.Proxies(); p != "" {
+			add(win.Item{Text: p})
+		}
+		if line, which := s.NoProxies(); line != "" {
+			add(win.Item{Text: line + "…", Do: func() {
+				win.Ask(product, line, which, "Close", "")
+				x.seen(s.Small.Not)
+			}})
+		}
 	}
 	if len(a.disks) == 0 {
 		return append(all, win.Item{Text: "Connect to a disk…", Do: func() { a.connect("") }, Main: true}, win.Item{}, win.Item{Text: "About", Do: about}, win.Item{Text: "Quit", Do: a.quit})
@@ -244,15 +254,25 @@ func (a *app) menu() (all []win.Item) {
 	for _, x := range a.disks {
 		add(win.Item{Text: "Disconnect " + x.place.Name() + "…", Do: func() { a.disconnect(x) }})
 	}
+	add(win.Item{Text: "Make proxies of films", Tick: !a.set.NoProxies, Do: a.switchProxies})
 	on := atLogin()
 	add(win.Item{Text: "Start with Windows", Tick: on, Do: func() { setAtLogin(!on) }}, win.Item{}, win.Item{Text: "About", Do: about}, win.Item{Text: "Quit", Do: a.askQuit})
 	return all
 }
 
+func (a *app) switchProxies() {
+	a.set.NoProxies = !a.set.NoProxies
+	a.save()
+	for _, x := range a.disks {
+		x.proxies(!a.set.NoProxies)
+	}
+}
+
 // about names the driver in the words its licence asks for.
 func about() {
 	const text = "Open source, under the AGPL-3.0:\nhttps://github.com/AtDexters-Lab/piccolo-drive\n\n" +
-		"The drive in File Explorer is made with:\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp"
+		"The drive in File Explorer is made with:\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp\n\n" +
+		"Proxies are made with:\nFFmpeg and x264\nhttps://ffmpeg.org, https://www.videolan.org/developers/x264.html"
 	if win.Ask(product, product+" "+version, text, "Licences", "Close") {
 		win.Open(licencesAt())
 	}
@@ -282,6 +302,9 @@ func (a *app) look() {
 		}
 		if len(a.disks) == 1 {
 			lines = append(lines, s.Name, s.Line())
+			if s.Small.Ready < s.Small.All {
+				lines = append(lines, s.Proxies())
+			}
 		} else {
 			lines = append(lines, words.Short(s.Name, 24)+": "+s.Line())
 		}
@@ -524,7 +547,7 @@ func setup(given string) {
 	doing := "Installing…"
 	if _, err := os.Stat(installedAt()); err == nil {
 		p.Heading, p.Button, doing = "Update Piccolo Drive", "Update", "Updating…"
-		p.Text = "Your disks stay connected. Windows asks for your permission once."
+		p.Text = "Close your editing programs first, because the disks are away for a few seconds. Windows asks for your permission once."
 	}
 	p.Do = func([]string) {
 		card.Busy(doing, "This takes a few seconds.")

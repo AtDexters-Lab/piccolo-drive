@@ -90,6 +90,10 @@ func (d *Disk) Straight() bool { return d.R.line.Straight() }
 // this computer.
 func (d *Disk) Fits(n int) bool { return d.room.fits(int64(n)) }
 
+// Room reports whether there is room for n bytes on this computer, once what is
+// not needed here any more has made way.
+func (d *Disk) Room(n int64) bool { return d.room.clear(n) }
+
 // Close stops everything. Files that have not gone out yet continue next time.
 func (d *Disk) Close() {
 	d.cancel()
@@ -423,6 +427,10 @@ func (d *Disk) Rename(ctx context.Context, from, to string, replace bool, class 
 		d.O.tell(Event{Aside, taken, to})
 	}
 	d.O.soon(ctx, d.O.remember) // before the program hears that it is done
+	if now.Name != "" || older != nil {
+		d.C.moved(was, to, now.Ver)
+	}
+	d.O.done(was, to)
 	return nil
 }
 

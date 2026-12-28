@@ -1,0 +1,235 @@
+=== SONY.MP4
+[aist#0:1/aac @ 0x55d0] Guessed Channel Layout: stereo
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2avc1mp41
+    encoder         : Lavf60.16.100
+  Duration: 00:00:06.00, start: 0.000000, bitrate: 103749 kb/s
+  Stream #0:0[0x1](und): Video: h264 (Main) (avc1 / 0x31637661), yuv420p(progressive), 3840x2160 [SAR 1:1 DAR 16:9], 103608 kb/s, 50 fps, 50 tbr, 12800 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      encoder         : Lavc60.31.102 libx264
+  Stream #0:1[0x2](und): Audio: aac (mp4a / 0x6134706D), 48000 Hz, stereo, 128 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+At least one output file must be specified
+=== GOPRO.MP4
+[aist#0:1/aac @ 0x55d0] Guessed Channel Layout: stereo
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2avc1mp41
+    encoder         : Lavf60.16.100
+  Duration: 00:00:06.01, start: 0.000000, bitrate: 93056 kb/s
+  Stream #0:0[0x1](und): Video: h264 (Constrained Baseline) (avc1 / 0x31637661), yuv420p(progressive), 3840x2160 [SAR 1:1 DAR 16:9], 92915 kb/s, 59.94 fps, 59.94 tbr, 60k tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      encoder         : Lavc60.31.102 libx264
+      timecode        : 10:20:30;14
+  Stream #0:1[0x2](und): Audio: aac (mp4a / 0x6134706D), 48000 Hz, stereo, 128 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+  Stream #0:2[0x3](eng): Data: none (tmcd / 0x64636D74), 0 kb/s
+    Metadata:
+      handler_name    : TimeCodeHandler
+      timecode        : 10:20:30;14
+At least one output file must be specified
+=== PHONE.MOV
+[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x55d0] Could not find codec parameters for stream 1 (Audio: aac (mp4a / 0x6134706D), 48000 Hz, stereo, 128 kb/s): unspecified sample format
+Consider increasing the value for the 'analyzeduration' (0) and 'probesize' (5000000) options
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf60.16.100
+  Duration: 00:00:06.00, start: 0.000000, bitrate: 61536 kb/s
+  Stream #0:0[0x1]: Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, progressive), 3840x2160 [SAR 1:1 DAR 16:9], 61392 kb/s, 30 fps, 30 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : FFMP
+      encoder         : Lavc60.31.102 libx265
+    Side data:
+      Display Matrix: rotation of -90.00 degrees
+  Stream #0:1[0x2]: Audio: aac (mp4a / 0x6134706D), 48000 Hz, stereo, 128 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+      vendor_id       : [0][0][0][0]
+At least one output file must be specified
+=== FOUR.mov
+[aist#0:1/pcm_s24le @ 0x55d0] Guessed Channel Layout: mono
+[aist#0:2/pcm_s24le @ 0x55d0] Guessed Channel Layout: mono
+[aist#0:3/pcm_s24le @ 0x55d0] Guessed Channel Layout: mono
+[aist#0:4/pcm_s24le @ 0x55d0] Guessed Channel Layout: mono
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf60.16.100
+  Duration: 00:00:06.01, start: 0.000000, bitrate: 189931 kb/s
+  Stream #0:0[0x1]: Video: prores (HQ) (apch / 0x68637061), yuv422p10le(tv, progressive), 1920x1080, 185315 kb/s, SAR 1:1 DAR 16:9, 23.98 fps, 23.98 tbr, 24k tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : FFMP
+      encoder         : Lavc60.31.102 prores_ks
+      timecode        : 01:00:00:00
+  Stream #0:1[0x2]: Audio: pcm_s24le (in24 / 0x34326E69), 48000 Hz, mono, s32 (24 bit), 1152 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+      vendor_id       : [0][0][0][0]
+  Stream #0:2[0x3]: Audio: pcm_s24le (in24 / 0x34326E69), 48000 Hz, mono, s32 (24 bit), 1152 kb/s
+    Metadata:
+      handler_name    : SoundHandler
+      vendor_id       : [0][0][0][0]
+  Stream #0:3[0x4]: Audio: pcm_s24le (in24 / 0x34326E69), 48000 Hz, mono, s32 (24 bit), 1152 kb/s
+    Metadata:
+      handler_name    : SoundHandler
+      vendor_id       : [0][0][0][0]
+  Stream #0:4[0x5]: Audio: pcm_s24le (in24 / 0x34326E69), 48000 Hz, mono, s32 (24 bit), 1152 kb/s
+    Metadata:
+      handler_name    : SoundHandler
+      vendor_id       : [0][0][0][0]
+  Stream #0:5[0x6](eng): Data: none (tmcd / 0x64636D74), 0 kb/s
+    Metadata:
+      handler_name    : TimeCodeHandler
+      timecode        : 01:00:00:00
+At least one output file must be specified
+=== FIELDS.mxf
+[aist#0:1/pcm_s24le @ 0x55d0] Guessed Channel Layout: stereo
+Input #0, mxf, from 'fd:':
+  Metadata:
+    operational_pattern_ul: 060e2b34.04010101.0d010201.01010900
+    uid             : adab4424-2f25-4dc7-92ff-000c00000000
+    generation_uid  : adab4424-2f25-4dc7-92ff-000c00000001
+    company_name    : FFmpeg
+    product_name    : OP1a Muxer
+    product_version_num: 60.16.100.0.0
+    product_version : 60.16.100
+    application_platform: Lavf (linux)
+    product_uid     : adab4424-2f25-4dc7-92ff-29bd000c0002
+    toolkit_version_num: 60.16.100.0.0
+    material_package_umid: 0x060A2B340101010501010D00135ECD8D52947134BF5ECD8D0052947134BF5E00
+    timecode        : 02:00:00:00
+  Duration: 00:00:06.00, start: 0.000000, bitrate: 52602 kb/s
+  Stream #0:0: Video: mpeg2video (4:2:2), yuv422p(tv, top first), 1920x1080 [SAR 1:1 DAR 16:9], 50000 kb/s, 25 fps, 25 tbr, 25 tbn
+    Metadata:
+      file_package_umid: 0x060A2B340101010501010D00135ECD8D52947134BF5ECD8D0052947134BF5E01
+    Side data:
+      CPB properties: bitrate max/min/avg: 50000000/0/0 buffer size: 36012032 vbv_delay: N/A
+  Stream #0:1: Audio: pcm_s24le, 48000 Hz, stereo, s32 (24 bit), 2304 kb/s
+    Metadata:
+      file_package_umid: 0x060A2B340101010501010D00135ECD8D52947134BF5ECD8D0052947134BF5E01
+At least one output file must be specified
+=== clear.mov
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf60.16.100
+  Duration: 00:00:04.00, start: 0.000000, bitrate: 116965 kb/s
+  Stream #0:0[0x1]: Video: prores (4444) (ap4h / 0x68347061), yuva444p12le(tv, progressive), 1920x1080, 115808 kb/s, SAR 1:1 DAR 16:9, 25 fps, 25 tbr, 12800 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : FFMP
+      encoder         : Lavc60.31.102 prores_ks
+  Stream #0:1[0x2]: Audio: pcm_s24le (in24 / 0x34326E69), 48000 Hz, mono, s32 (24 bit), 1152 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+      vendor_id       : [0][0][0][0]
+At least one output file must be specified
+=== dnxhr.mov
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf60.16.100
+  Duration: 00:00:04.00, start: 0.000000, bitrate: 184274 kb/s
+  Stream #0:0[0x1]: Video: dnxhd (DNXHR HQX) (AVdh / 0x68645641), yuv422p10le(tv, bt709/unknown/unknown), 1920x1080, 183500 kb/s, SAR 1:1 DAR 16:9, 25 fps, 25 tbr, 12800 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : FFMP
+      encoder         : Lavc60.31.102 dnxhd
+      timecode        : 10:00:00:00
+  Stream #0:1[0x2]: Audio: pcm_s16le (sowt / 0x74776F73), 48000 Hz, mono, s16, 768 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+      vendor_id       : [0][0][0][0]
+  Stream #0:2[0x3](eng): Data: none (tmcd / 0x64636D74), 0 kb/s
+    Metadata:
+      handler_name    : TimeCodeHandler
+      timecode        : 10:00:00:00
+At least one output file must be specified
+=== cineform.mov
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf60.16.100
+  Duration: 00:00:04.00, start: 0.000000, bitrate: 104031 kb/s
+  Stream #0:0[0x1]: Video: cfhd (CFHD / 0x44484643), yuv422p10le(progressive), 1920x1080, 104027 kb/s, SAR 1:1 DAR 16:9, 25 fps, 25 tbr, 12800 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : FFMP
+      encoder         : Lavc60.31.102 cfhd
+      timecode        : 10:00:00:00
+  Stream #0:1[0x2](eng): Data: none (tmcd / 0x64636D74), 0 kb/s
+    Metadata:
+      handler_name    : TimeCodeHandler
+      timecode        : 10:00:00:00
+At least one output file must be specified
+=== avchd.mts
+Input #0, mpegts, from 'fd:':
+  Duration: 00:00:04.00, start: 1.400000, bitrate: 20302 kb/s
+  Program 1 
+    Metadata:
+      service_name    : Service01
+      service_provider: FFmpeg
+  Stream #0:0[0x100]: Video: h264 (Constrained Baseline) ([27][0][0][0] / 0x001B), yuv420p(progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps, 25 tbr, 90k tbn, start 1.400000
+  Stream #0:1[0x101]: Data: bin_data ([6][0][0][0] / 0x0006), start 1.400000
+At least one output file must be specified
+=== sound.mp4
+[aist#0:0/aac @ 0x55d0] Guessed Channel Layout: mono
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf60.16.100
+  Duration: 00:00:04.00, start: 0.000000, bitrate: 73 kb/s
+  Stream #0:0[0x1](und): Audio: aac (mp4a / 0x6134706D), 48000 Hz, mono, 69 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+At least one output file must be specified
+=== text.mp4
+[in#0 @ 0x55d0] Error opening input: Invalid data found when processing input
+Error opening input file fd:.
+Error opening input files: Invalid data found when processing input
+=== apac.mov
+[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x55d0] Could not find codec parameters for stream 1 (Audio: none (apac / 0x63617061), 48000 Hz, 4.0, 295 kb/s): unspecified sample format
+Consider increasing the value for the 'analyzeduration' (0) and 'probesize' (5000000) options
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'fd:':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf60.16.100
+  Duration: 00:00:06.00, start: 0.000000, bitrate: 61536 kb/s
+  Stream #0:0[0x1]: Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, progressive), 3840x2160 [SAR 1:1 DAR 16:9], 61392 kb/s, 30 fps, 30 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : FFMP
+      encoder         : Lavc60.31.102 libx265
+    Side data:
+      Display Matrix: rotation of -90.00 degrees
+  Stream #0:1[0x2]: Audio: none (apac / 0x63617061), 48000 Hz, 4.0, 295 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+      vendor_id       : [0][0][0][0]
+At least one output file must be specified

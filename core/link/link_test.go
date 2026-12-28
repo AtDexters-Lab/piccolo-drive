@@ -780,7 +780,8 @@ func killed(d *Disk) {
 	clear(d.O.drafts) // so nothing is saved now
 	d.O.mu.Unlock()
 	empty(d)
-	for _, x := range open { // a program that has ended has no files open
+	os.Remove(filepath.Join(d.O.dir, "ended")) // it has not ended in good order
+	for _, x := range open {                   // a program that has ended has no files open
 		x.mu.Lock()
 		if x.f != nil {
 			x.f.Close()
@@ -1219,7 +1220,11 @@ func TestManySmallFiles(t *testing.T) {
 	here := time.Since(start)
 	// Something else somebody saves meanwhile does not have to wait for ever.
 	save(t, d, "/cut.aep", []byte("the cut"))
-	until(t, "the cut to arrive", func() bool { _, err := os.Stat(filepath.Join(b.dir, "cut.aep")); return err == nil })
+	there := func(p string) func() bool {
+		return func() bool { _, err := os.Stat(filepath.Join(b.dir, p)); return err == nil }
+	}
+	until(t, "half of the pictures to arrive", there(fmt.Sprintf("Stills/%04d.jpg", n/2)))
+	until(t, "the cut to arrive", there("cut.aep"))
 	sent(t, d)
 	t.Logf("saved here in %v, on the box after %v, at most %d requests at a time", here, time.Since(start), most.Load())
 	if most.Load() > 60 {

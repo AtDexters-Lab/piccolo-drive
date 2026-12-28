@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +58,8 @@ type Cache struct {
 	run   string // of this computer; see Options
 	limit int64
 	hots  int
+	saves sync.Mutex    // one after the other writes the index
+	marks chan struct{} // something new has to stay
 
 	mu     sync.Mutex
 	hot    map[blockID]*list.Element // *hotBlock
@@ -65,6 +69,7 @@ type Cache struct {
 	opened int
 	used   int64
 	locals map[string]*local
+	stays  map[string]stays // by folded path; see Disk.Stay
 	wants  map[blockID]*want
 	queue  [3][]*want
 	flying int
@@ -120,6 +125,13 @@ type local struct {
 	dead bool
 }
 
+// stays is a version of a file that is still needed here, so it goes last.
+type stays struct{ Path, Ver string }
+
+// markWait is how long it takes until that outlives a crash of the app. Somebody
+// may be moving a hundred of them.
+var markWait = time.Second
+
 type want struct {
 	id      blockID
 	file    *File
@@ -147,7 +159,7 @@ func OpenCache(r *Remote, dir string, limit int64, run string) (*Cache, error) {
 	}
 	c := &Cache{r: r, dir: dir, run: run, limit: limit, hots: 384,
 		hot: map[blockID]*list.Element{}, hotLRU: list.New(), segs: map[segID]*list.Element{}, segLRU: list.New(),
-		locals: map[string]*local{}, wants: map[blockID]*want{}, writes: make(chan diskWrite, 256), stop: make(chan struct{}), done: make(chan struct{})}
+		locals: map[string]*local{}, stays: map[string]stays{}, wants: map[blockID]*want{}, writes: make(chan diskWrite, 256), marks: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.load()
 	go c.writer()
@@ -587,6 +599,7 @@ func (c *Cache) writer() {
 	defer close(c.done)
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
+	var marked <-chan time.Time
 	for {
 		select {
 		case w := <-c.writes:
@@ -598,6 +611,13 @@ func (c *Cache) writer() {
 			c.save()
 			return
 		case <-tick.C:
+			c.save()
+		case <-c.marks:
+			if marked == nil {
+				marked = time.After(markWait)
+			}
+		case <-marked:
+			marked = nil
 			c.save()
 		}
 	}
@@ -655,19 +675,97 @@ func (c *Cache) Adopt(ver string, f *os.File, size int64, safe bool) {
 	defer c.mu.Unlock()
 	c.locals[ver] = &local{name: f.Name(), size: size, safe: safe, f: f, used: time.Now()}
 	c.dirty = true
+	c.fewerLocked()
+}
+
+func (c *Cache) fewer() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fewerLocked()
+}
+
+// fewerLocked drops files that were just sent until they are not too many.
+func (c *Cache) fewerLocked() {
 	for {
-		var sum int64
-		oldest := ""
-		for v, l := range c.locals {
-			sum += l.size
-			if oldest == "" || l.used.Before(c.locals[oldest].used) {
-				oldest = v
-			}
-		}
-		if sum <= c.limit/3 || len(c.locals) <= 1 {
+		oldest, n, sum := c.oldestLocked(false)
+		if sum <= c.limit/3 || n <= 1 {
 			return
 		}
 		c.dropLocalLocked(oldest)
+	}
+}
+
+// oldestLocked finds the one that was not read for the longest time, of those
+// that are needed here or of the others, and how many and how big they are.
+func (c *Cache) oldestLocked(needed bool) (oldest string, n int, sum int64) {
+	stay := map[string]bool{}
+	for _, x := range c.stays {
+		stay[x.Ver] = true
+	}
+	for v, l := range c.locals {
+		if stay[v] != needed {
+			continue
+		}
+		n++
+		sum += l.size
+		if oldest == "" || l.used.Before(c.locals[oldest].used) {
+			oldest = v
+		}
+	}
+	return
+}
+
+// stay says which version of the file at p has to stay, or that none has to. It
+// may be one that is adopted in a moment.
+func (c *Cache) stay(p, ver string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k := fold(p)
+	if c.stays[k].Ver == ver {
+		return
+	}
+	if ver == "" {
+		c.dirty = true
+		delete(c.stays, k)
+		return
+	}
+	c.markLocked(stays{p, ver})
+}
+
+func (c *Cache) markLocked(x stays) {
+	c.stays[fold(x.Path)], c.dirty = x, true
+	select {
+	case c.marks <- struct{}{}:
+	default:
+	}
+}
+
+// staying returns the version of the file at p that has to stay.
+func (c *Cache) staying(p string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stays[fold(p)].Ver
+}
+
+// moved is for a file or folder that has another place now. What was there
+// before has gone, unless it is this version of the file: then we had heard of
+// this already.
+func (c *Cache) moved(from, to, ver string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var all []stays
+	for k, x := range c.stays {
+		if k == fold(from) || within(k, from) {
+			delete(c.stays, k)
+			all = append(all, stays{to + x.Path[len(from):], x.Ver})
+		}
+	}
+	if was := c.stays[fold(to)].Ver; was != "" && !wire.SameSave(was, ver) {
+		c.dirty = true
+		delete(c.stays, fold(to))
+	}
+	for _, x := range all {
+		c.markLocked(x)
 	}
 }
 
@@ -692,6 +790,7 @@ type savedCache struct {
 	Run    string
 	Segs   []savedSeg // most recently used first
 	Locals []savedLocal
+	Stays  []stays
 }
 
 type savedSeg struct {
@@ -707,14 +806,33 @@ type savedLocal struct {
 	Safe      bool
 }
 
+// save writes down what is here. A power cut takes away nothing of that, and no
+// file that has to stay. What cannot be written is tried again.
 func (c *Cache) save() {
+	c.saves.Lock()
+	defer c.saves.Unlock()
+	var unsafe []*local // the box had all of them before this computer's disk
+	c.mu.Lock()
+	for _, x := range c.stays {
+		if l := c.locals[x.Ver]; l != nil && !l.safe {
+			unsafe = append(unsafe, l)
+		}
+	}
+	c.mu.Unlock()
+	for _, l := range unsafe {
+		if flush(l.name) == nil {
+			c.mu.Lock()
+			l.safe, c.dirty = true, true
+			c.mu.Unlock()
+		}
+	}
 	c.mu.Lock()
 	if !c.dirty {
 		c.mu.Unlock()
 		return
 	}
 	c.dirty = false
-	x := savedCache{Run: c.run}
+	x := savedCache{Run: c.run, Stays: slices.Collect(maps.Values(c.stays))}
 	for e := c.segLRU.Front(); e != nil; e = e.Next() {
 		s := e.Value.(*segment)
 		x.Segs = append(x.Segs, savedSeg{s.id.ver, s.id.n, s.have, s.sums})
@@ -725,15 +843,21 @@ func (c *Cache) save() {
 	c.mu.Unlock()
 	name := filepath.Join(c.dir, "index")
 	f, err := os.Create(name + ".new")
-	if err != nil {
-		return
-	}
-	err = gob.NewEncoder(f).Encode(x)
-	if e := f.Close(); err == nil {
-		err = e
+	if err == nil {
+		if err = gob.NewEncoder(f).Encode(x); err == nil {
+			err = flushNote(f)
+		}
+		if e := f.Close(); err == nil {
+			err = e
+		}
 	}
 	if err == nil {
-		os.Rename(name+".new", name)
+		err = os.Rename(name+".new", name)
+	}
+	if err != nil {
+		c.mu.Lock()
+		c.dirty = true
+		c.mu.Unlock()
 	}
 }
 
@@ -749,6 +873,9 @@ func (c *Cache) load() {
 				c.segs[seg.id] = c.segLRU.PushBack(seg)
 				c.used += popcount(s.Have) * blockSize
 				known[seg.id.file()] = true
+			}
+			for _, s := range x.Stays {
+				c.stays[fold(s.Path)] = s
 			}
 			same := c.run != "" && x.Run == c.run
 			for _, l := range x.Locals {

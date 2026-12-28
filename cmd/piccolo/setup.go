@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -34,6 +35,12 @@ var version = strings.TrimSpace(versionFile)
 //go:embed winfsp.msi
 var driver []byte
 
+// The program that makes the small copies of films. tools/ffmpeg.sh builds it from
+// the sources of FFmpeg and x264.
+//
+//go:embed ffmpeg.exe
+var ffmpeg []byte
+
 // The licences of all parts by others, and ours. They ask to come along with the
 // program, so they lie beside it. make-licences.py collects them.
 //
@@ -48,6 +55,8 @@ const (
 func installedAt() string {
 	return filepath.Join(os.Getenv("ProgramW6432"), product, product+".exe")
 }
+
+func ffmpegAt() string { return filepath.Join(filepath.Dir(installedAt()), "ffmpeg.exe") }
 
 func licencesAt() string { return filepath.Join(filepath.Dir(installedAt()), "Licences.txt") }
 
@@ -101,7 +110,17 @@ func install() error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return err
 	}
-	if err := copyFile(program(), to); err != nil {
+	if !strings.EqualFold(program(), to) {
+		us, err := os.Open(program())
+		if err != nil {
+			return err
+		}
+		defer us.Close()
+		if err := place(us, to); err != nil {
+			return err
+		}
+	}
+	if err := place(bytes.NewReader(ffmpeg), ffmpegAt()); err != nil {
 		return err
 	}
 	if err := os.WriteFile(licencesAt(), licences, 0o644); err != nil {
@@ -127,7 +146,7 @@ func install() error {
 			return err
 		}
 	}
-	u.SetDWordValue("EstimatedSize", uint32(fi.Size()>>10))
+	u.SetDWordValue("EstimatedSize", uint32((fi.Size()+int64(len(ffmpeg)))>>10))
 	u.SetDWordValue("NoModify", 1)
 	u.SetDWordValue("NoRepair", 1)
 	return nil
@@ -160,16 +179,8 @@ func startMenu() string {
 	return filepath.Join(os.Getenv("ProgramData"), `Microsoft\Windows\Start Menu\Programs`, product+".lnk")
 }
 
-// copyFile puts a program in its place, also if an older one is still ending.
-func copyFile(from, to string) error {
-	if strings.EqualFold(from, to) {
-		return nil
-	}
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
+// place puts a program in its place, also if an older one is still ending.
+func place(in io.Reader, to string) error {
 	os.Remove(to + ".old")
 	os.Rename(to, to+".old")
 	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
@@ -199,23 +210,25 @@ func remove() error {
 		registry.DeleteKey(k, product)
 		k.Close()
 	}
-	dir := filepath.Dir(installedAt())
-	os.Remove(licencesAt())
-	os.Remove(installedAt() + ".old")
-	if err := os.Remove(installedAt()); err != nil && !os.IsNotExist(err) {
-		// It is this very program. Windows allows a new name, and deletes it
-		// when the computer starts the next time.
-		gone := installedAt() + ".old"
-		if err := os.Rename(installedAt(), gone); err != nil {
-			return err
-		}
-		for _, x := range []string{gone, dir} {
-			p, _ := windows.UTF16PtrFromString(x)
-			windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
-		}
-		return nil
+	later := func(p string) {
+		u, _ := windows.UTF16PtrFromString(p)
+		windows.MoveFileEx(u, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
 	}
-	os.Remove(dir)
+	os.Remove(licencesAt())
+	for _, p := range []string{ffmpegAt(), installedAt()} {
+		os.Remove(p + ".old")
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			// It is running: it is this very program, for one. Windows allows a
+			// new name, and deletes it when the computer starts the next time.
+			if err := os.Rename(p, p+".old"); err != nil {
+				return err
+			}
+			later(p + ".old")
+		}
+	}
+	if dir := filepath.Dir(installedAt()); os.Remove(dir) != nil {
+		later(dir)
+	}
 	return nil
 }
 

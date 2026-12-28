@@ -1,0 +1,26 @@
+name: ffmpeg
+
+# ffmpeg.exe is in the source. This builds it again, from the sources of FFmpeg and
+# x264, and checks that it is the same, byte for byte.
+
+on:
+  push:
+    branches: [main]
+    paths: [tools/ffmpeg.sh, cmd/piccolo/ffmpeg.exe, .github/workflows/ffmpeg.yml]
+  pull_request:
+    paths: [tools/ffmpeg.sh, cmd/piccolo/ffmpeg.exe, .github/workflows/ffmpeg.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  same:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix nasm
+      - name: Build it
+        run: tools/ffmpeg.sh again.exe
+      - name: It is the same
+        run: cmp again.exe cmd/piccolo/ffmpeg.exe

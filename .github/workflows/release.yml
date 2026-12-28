@@ -21,10 +21,12 @@ jobs:
         run: ./build.sh out
       - name: The generated files in the source are up to date
         run: git diff --exit-code
+      - name: Get the sources of ffmpeg.exe, which come along with every version
+        run: SOURCES=$PWD/out/sources tools/ffmpeg.sh sources
       - name: Publish the app
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp .github/release.md out/notes.md
           printf '\nSHA-256 of `Piccolo Drive.exe`: `%s`\n' "$(sha256sum 'out/Piccolo Drive.exe' | cut -c1-64)" >> out/notes.md
-          gh release create "$GITHUB_REF_NAME" out/PiccoloDrive.zip --title "Piccolo Drive ${GITHUB_REF_NAME#v}" --notes-file out/notes.md
+          gh release create "$GITHUB_REF_NAME" out/PiccoloDrive.zip out/sources/* --title "Piccolo Drive ${GITHUB_REF_NAME#v}" --notes-file out/notes.md

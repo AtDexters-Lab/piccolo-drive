@@ -39,8 +39,9 @@ source of that version: https://github.com/winfsp/winfsp/tree/v2.2
 
 {(HERE / "cmd/piccolo/winfsp.txt").read_text().strip()}
 """
+out += RULE + (HERE / "cmd/piccolo/ffmpeg.txt").read_text()
 for text, names in texts.items():
     out += RULE + "\n".join(names) + "\n\n" + text
 out += RULE + "Piccolo Drive\n\n" + (HERE / "LICENSE").read_text().strip("\n") + "\n"
 (HERE / "cmd/piccolo/licences.txt").write_text(out)
-print(f"licences of {1 + sum(map(len, texts.values()))} parts, {len(out)} bytes")
+print(f"licences of {3 + sum(map(len, texts.values()))} parts, {len(out)} bytes")

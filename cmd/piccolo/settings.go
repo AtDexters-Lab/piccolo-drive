@@ -31,6 +31,8 @@ type settings struct {
 	Device string  `json:"device"` // tells this computer from others of the same person
 	Letter string  `json:"letter"`
 	Disks  []saved `json:"disks,omitempty"`
+
+	NoProxies bool `json:"no_proxies,omitempty"` // somebody has switched them off
 }
 
 type saved struct {

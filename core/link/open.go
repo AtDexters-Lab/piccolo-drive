@@ -204,27 +204,37 @@ func (d *Disk) Open(ctx context.Context, p string, write bool, class int) (*Hand
 	return nil, missing(p)
 }
 
-// Create starts a new file.
-func (d *Disk) Create(ctx context.Context, p string, class int) (*Handle, error) {
+// free returns the place for a new file as it is really written, if there is
+// nothing yet.
+func (d *Disk) free(ctx context.Context, p string) (string, error) {
 	d.T.StillVacate(p)
 	dir, name := path.Split(path.Clean(p))
 	real, e, err := d.T.Find(ctx, path.Clean(dir))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if !e.Dir {
-		return nil, missing(dir)
+		return "", missing(dir)
 	}
 	p = path.Join(real, name)
 	if !d.T.fits(name) {
-		return nil, tooLong(p)
+		return "", tooLong(p)
 	}
 	if d.O.At(p) != nil {
-		return nil, exists(p)
+		return "", exists(p)
 	}
 	if _, _, err := d.T.Find(ctx, p); err == nil {
-		return nil, exists(p)
+		return "", exists(p)
 	} else if !Is(err, wire.NotFound) {
+		return "", err
+	}
+	return p, nil
+}
+
+// Create starts a new file.
+func (d *Disk) Create(ctx context.Context, p string, class int) (*Handle, error) {
+	p, err := d.free(ctx, p)
+	if err != nil {
 		return nil, err
 	}
 	x, err := d.O.Make(p, nil, d.O.meant(p, class), false)
@@ -248,6 +258,7 @@ func (h *Handle) Close() {
 	if h.mine != nil {
 		h.mine.Leave()
 		h.mine.jot() // whatever happens to the app now, the program has done its part
+		h.d.O.done("", h.mine.info().Path)
 	}
 	if h.reader != nil {
 		h.reader.Close()
@@ -447,6 +458,7 @@ func (h *Handle) own() (*Draft, error) {
 }
 
 func (h *Handle) WriteAt(ctx context.Context, p []byte, off int64) (int, error) {
+	h.d.O.wrote.Store(time.Now().UnixNano())
 	x, err := h.own()
 	if err == nil {
 		err = h.d.room.take(ctx, x, int64(len(p)))

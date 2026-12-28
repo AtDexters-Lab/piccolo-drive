@@ -16,7 +16,7 @@ GOOS=windows part $go -ldflags "-s -w -H=windowsgui" -o "$out/Piccolo Drive.exe"
 part $go -o "$out/linux/" ./cmd/piccolo-share ./cmd/slowline
 GOARCH=arm GOARM=7 part $go -ldflags "-s -w" -o "$out/box/" ./cmd/piccolo-share
 for s in windows/amd64 windows/arm64 darwin/arm64 darwin/amd64 android/arm64 ios/arm64; do
-  core="direct link ranges share wire"
+  core="direct link ranges share small wire"
   [[ $s = windows/* ]] || core+=" remote" # Namek's library does not build for Windows yet
   GOOS=${s%/*} GOARCH=${s#*/} part go build -buildvcs=false $(printf './core/%s ' $core)
 done

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,16 +30,18 @@ var power struct {
 	goes  map[string]func()            // by folder: called before anything is deleted there
 	slow  map[string]time.Duration     // by folder: how long it takes until anything is safe there
 	waits map[string]int               // by folder: how many files are being made safe there right now
+	index map[string][]byte            // by folder: the last list of what is in the cache that was made safe
 }
 
 type went struct {
-	name string
-	was  []byte
+	name     string
+	was      []byte
+	replaced bool // not deleted: something else took its place
 }
 
 func init() {
 	power.cuts, power.safe, power.went, power.busy, power.goes, power.slow = map[string]int{}, map[string]map[string][]byte{}, map[string][]went{}, map[string]chan struct{}{}, map[string]func(){}, map[string]time.Duration{}
-	power.waits = map[string]int{}
+	power.waits, power.index = map[string]int{}, map[string][]byte{}
 	really, reallyGoes := flush, unlink
 	unlink = func(name string) error {
 		dir := filepath.Dir(name)
@@ -56,12 +59,19 @@ func init() {
 		b, _ := os.ReadFile(name)
 		err := reallyGoes(name)
 		if err == nil {
-			power.went[dir] = append(power.went[dir], went{name, b})
+			power.went[dir] = append(power.went[dir], went{name, b, false})
 		}
 		return err
 	}
 	flush = func(name string) error {
 		dir := filepath.Dir(name)
+		if filepath.Base(name) == "index" { // what was deleted or replaced before does not come back
+			err := really(name)
+			power.Lock()
+			power.went[filepath.Join(filepath.Dir(dir), "sending")] = nil
+			power.Unlock()
+			return err
+		}
 		waits := func(n int) {
 			power.Lock()
 			power.waits[dir] += n
@@ -94,6 +104,16 @@ func init() {
 		slow := power.slow[filepath.Dir(f.Name())]
 		power.Unlock()
 		time.Sleep(slow)
+		if name, ok := strings.CutSuffix(f.Name(), "index.new"); ok { // it takes the place of the older one now
+			was, _ := os.ReadFile(name + "index")
+			is, _ := os.ReadFile(f.Name())
+			dir := filepath.Join(filepath.Dir(filepath.Clean(name)), "sending")
+			power.Lock()
+			if power.index[dir] = is; power.safe[dir] != nil {
+				power.went[dir] = append(power.went[dir], went{name + "index", was, true})
+			}
+			power.Unlock()
+		}
 		return f.Sync()
 	}
 }
@@ -136,10 +156,13 @@ func powerCut(d *Disk, home string, r *rand.Rand) {
 	power.Lock()
 	defer power.Unlock()
 	power.cuts[home]++
-	// What was deleted in the last moments can come back.
+	index, _ := os.ReadFile(filepath.Join(d.C.dir, "index"))
+	// What was deleted or replaced in the last moments can come back.
 	back := power.went[d.O.dir]
-	for _, x := range back[r.IntN(len(back)+1):] {
-		if _, err := os.Stat(x.name); err != nil {
+	for _, x := range slices.Backward(back[r.IntN(len(back)+1):]) {
+		if _, err := os.Stat(x.name); x.replaced && x.was == nil {
+			os.Remove(x.name)
+		} else if x.replaced || err != nil {
 			os.WriteFile(x.name, x.was, 0o600)
 		}
 	}
@@ -148,10 +171,11 @@ func powerCut(d *Disk, home string, r *rand.Rand) {
 	safe := map[string][]byte{} // whatever is there now has reached the disk
 	for _, name := range files {
 		switch is, _ := os.ReadFile(name); {
+		case filepath.Base(name) == "index" && bytes.Equal(index, power.index[d.O.dir]): // it was made safe
 		case filepath.Ext(name) == ".data" || filepath.Ext(name) == ".seg":
 			safe[name] = torn(r, power.safe[d.O.dir][name], is)
 			os.WriteFile(name, safe[name], 0o600)
-		case filepath.Ext(name) == ".now" || filepath.Base(name) == "index":
+		case filepath.Ext(name) == ".now" || filepath.Base(name) == "index" || filepath.Base(name) == "index.new":
 			switch r.IntN(3) {
 			case 0:
 				os.Remove(name)

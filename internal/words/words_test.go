@@ -2,9 +2,12 @@ package words
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/link"
+	"github.com/AtDexters-Lab/piccolo-drive/core/small"
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 )
 
@@ -31,6 +34,39 @@ func TestLine(t *testing.T) {
 	} {
 		if got := x.d.Line(); got != x.want {
 			t.Errorf("got %q, want %q", got, x.want)
+		}
+	}
+}
+
+func TestProxies(t *testing.T) {
+	const end = "\nThe films themselves are on the disk like all others."
+	unknown := fmt.Errorf("%w: .r3d", small.ErrUnknown)
+	twelve, lines := []small.Not{}, []string{}
+	for i := range 12 {
+		twelve = append(twelve, small.Not{Path: fmt.Sprintf("/a/%d.R3D", i), Err: unknown})
+		lines = append(lines, fmt.Sprintf("a\\%d.R3D: unknown kind of film\n", i))
+	}
+	five := []small.Not{{Path: "/Day 1/A001.R3D", Err: unknown}, {Path: "/B.mov", Err: small.ErrClear}, {Path: "/C.mov", Err: link.ErrNotHere}, {Path: "/D.mov", Err: errors.New("exit status 1")}, {Path: "/E.mov", Err: link.ErrFull}}
+	for _, x := range []struct {
+		s                 small.Status
+		want, line, which string
+	}{
+		{small.Status{}, "", "", ""},
+		{small.Status{All: 1}, "Proxies: 0 of 1 ready", "", ""},
+		{small.Status{All: 1, Now: "/Day 1/C0001.MP4", Part: .409}, "Making a proxy of C0001.MP4, 40%", "", ""},
+		{small.Status{All: 1, Ready: 1}, "1 proxy is ready", "", ""},
+		{small.Status{All: 12, Ready: 3, Now: "/Day 1/C0004.MP4", Part: .4}, "Proxies: 3 of 12 ready", "", ""},
+		{small.Status{All: 12, Ready: 12, Not: five[:1]}, "12 proxies are ready", "1 film has no proxy", "Day 1\\A001.R3D: unknown kind of film\n\nThe film itself is on the disk like all others."},
+		{small.Status{Not: five}, "", "5 films have no proxy", "Day 1\\A001.R3D: unknown kind of film\nB.mov: parts of it are transparent\nC.mov: no longer on this computer\nD.mov: it cannot be read\nE.mov: not enough room on this computer\n" + end},
+		{small.Status{Not: twelve[:10]}, "", "10 films have no proxy", strings.Join(lines[:10], "") + end},
+		{small.Status{Not: twelve}, "", "12 films have no proxy", strings.Join(lines[:9], "") + "and 3 more\n" + end},
+	} {
+		d := Disk{Small: x.s}
+		if got := d.Proxies(); got != x.want {
+			t.Errorf("got %q, want %q", got, x.want)
+		}
+		if line, which := d.NoProxies(); line != x.line || which != x.which {
+			t.Errorf("got %q, %q, want %q, %q", line, which, x.line, x.which)
 		}
 	}
 }

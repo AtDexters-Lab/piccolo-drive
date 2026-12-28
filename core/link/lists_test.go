@@ -1,6 +1,7 @@
 package link
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -206,4 +207,42 @@ func TestListAfterOutage(t *testing.T) {
 	let(100)
 	b.cut(false)
 	until(t, "mia's window has it", func() bool { return inList(mia, "/Stills/a.jpg") })
+}
+
+// A program writes the new version of a film beside the older one, and puts it in
+// its place when the box has all of it already. Nobody finds the older one there
+// again, not even before the next list comes.
+func TestReplacedWhenComplete(t *testing.T) {
+	b := newBox(t, 400, time.Millisecond)
+	raj := b.disk("raj", t.TempDir())
+	ctx := bg(t)
+	stillWait = 100 * time.Millisecond
+	defer func() { stillWait = 5 * time.Second }()
+	save(t, raj, "/scene.mov", noise(1, 100<<10))
+	save(t, raj, "/new.tmp", noise(3, 1000)) // left from before
+	sent(t, raj)
+	newer := noise(2, 90<<10)
+	h, err := raj.Open(ctx, "/new.tmp", true, wire.Waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.WriteAt(ctx, newer, 0); err != nil {
+		t.Fatal(err)
+	}
+	x := raj.O.At("/new.tmp")
+	until(t, "the box has all of it", func() bool { x.mu.Lock(); defer x.mu.Unlock(); return x.idle })
+	names(t, raj, "/")
+	b.holdLists("raj", "/")
+	if err := raj.Rename(ctx, "/new.tmp", "/scene.mov", true, wire.Waiting); err != nil {
+		t.Fatal(err)
+	}
+	h.Close()
+	until(t, "it is a normal file", func() bool { return raj.O.At("/scene.mov") == nil })
+	if got := readAll(t, raj, "/scene.mov"); !bytes.Equal(got, newer) {
+		t.Errorf("there are %d bytes, want the %d of the newer one", len(got), len(newer))
+	}
+	raj.Stay("/scene.mov", true)
+	if i, err := raj.Where(ctx, "/scene.mov"); err != nil || i.Size != int64(len(newer)) {
+		t.Errorf("it has %d bytes, %v", i.Size, err)
+	}
 }

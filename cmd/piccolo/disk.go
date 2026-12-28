@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/link"
+	"github.com/AtDexters-Lab/piccolo-drive/core/small"
 	"github.com/AtDexters-Lab/piccolo-drive/internal/winfs"
 	"github.com/AtDexters-Lab/piccolo-drive/internal/words"
 )
@@ -25,6 +26,7 @@ type disk struct {
 	place  *link.Place
 	news   func()           // something changed; it is called from anywhere
 	told   func(link.Event) // somebody else did something to a file from here
+	films  bool             // whether it makes proxies when it starts
 
 	stop     context.CancelFunc
 	done     chan struct{}
@@ -33,6 +35,7 @@ type disk struct {
 	mu    sync.Mutex
 	state words.Disk
 	away  time.Time // since when the box has not answered
+	small *small.Queue
 }
 
 func (x *disk) status() words.Disk {
@@ -40,7 +43,30 @@ func (x *disk) status() words.Disk {
 	defer x.mu.Unlock()
 	s := x.state
 	s.Name = x.place.Name()
+	if x.small != nil {
+		s.Small = x.small.Status()
+	}
 	return s
+}
+
+// proxies switches the making of small copies on or off.
+func (x *disk) proxies(on bool) {
+	x.mu.Lock()
+	x.films = on
+	q := x.small
+	x.mu.Unlock()
+	if q != nil {
+		q.Set(on)
+	}
+}
+
+func (x *disk) seen(not []small.Not) {
+	x.mu.Lock()
+	q := x.small
+	x.mu.Unlock()
+	if q != nil {
+		q.Seen(not)
+	}
 }
 
 func (x *disk) start() {
@@ -103,6 +129,7 @@ func (x *disk) run(ctx context.Context) {
 	x.place.Rename(d.T.Hello().Disk)
 	x.place.Set(d)
 	defer x.place.Set(nil)
+	defer x.makeProxies(ctx, d)()
 	log.Printf("%s is connected", x.place.Name())
 	x.change(func(s *words.Disk) { s.Ready, s.Live, s.Err = true, true, nil })
 	tick := time.NewTicker(400 * time.Millisecond)
@@ -124,6 +151,30 @@ func (x *disk) run(ctx context.Context) {
 			x.change(func(s *words.Disk) { s.Live, s.Sending = live, now })
 		}
 	}
+}
+
+// makeProxies makes small copies of the films that programs here save, until ctx
+// ends. The function it returns waits for that.
+func (x *disk) makeProxies(ctx context.Context, d *link.Disk) (wait func()) {
+	if _, err := os.Stat(ffmpegAt()); err != nil {
+		log.Printf("no proxies: %v", err)
+		d.StayNone() // films that waited for one
+		return func() {}
+	}
+	q := small.Open(d, ffmpegAt(), filepath.Join(home(), "disks", d.T.Hello().DiskID, "small"), x.news)
+	x.mu.Lock()
+	x.small = q
+	on := x.films
+	x.mu.Unlock()
+	if !on {
+		q.Set(false)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		q.Run(ctx)
+	}()
+	return func() { <-done }
 }
 
 // room is how much of this computer may be used.

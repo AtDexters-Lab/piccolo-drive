@@ -6,9 +6,11 @@ drive in File Explorer, with one folder per disk, and everywhere else in a brows
 ![Stage: Alpha](https://img.shields.io/badge/Stage-Alpha-orange)
 
 Files open while they are still being fetched, and a file somebody saves can be opened by the
-others before it has been sent completely. The box shares the disk, so nobody's computer has to
-stay on. The files go straight from the box to the visitor wherever their networks allow it.
-Elsewhere they go through a relay, encrypted on the whole way.
+others before it has been sent completely. Of big films the Windows app makes proxies, small
+copies that DaVinci Resolve finds by itself, so that a team can edit over ordinary lines. The box
+shares the disk, so nobody's computer has to stay on. The files go straight from the box to the
+visitor wherever their networks allow it. Elsewhere they go through a relay, encrypted on the
+whole way.
 
 **It is young.** It runs in Windows 11 and on one kind of box so far, nobody outside has checked
 its security, and it has [known limits](#known-limits). Do not let it be the only place where
@@ -40,6 +42,7 @@ Finder, Files on a phone), the icon, the installer, and what an app may do in th
 | `core/direct` | the straight line to the box, past the relays: the box's end, and an app's |
 | `core/share` | the disk's side: listing, reading, saving, versions |
 | `core/share/page` | what a browser gets: the disk as a file explorer, and its end of the straight line |
+| `core/small` | small copies of films ("proxies") for editing programs and browsers |
 | `core/remote` | the disk's way in from the internet, through [Namek](https://github.com/AtDexters-Lab/namek-server) and [our relays](https://github.com/AtDexters-Lab/nexus-proxy), and its certificate |
 | `cmd/piccolo-share`, `box/` | the program on the box, next to the disk, and how it starts |
 | `cmd/piccolo`, `internal/win`, `internal/words` | the Windows app: installer, icon, small windows, texts |
@@ -58,6 +61,8 @@ one file, `Piccolo Drive.exe`. The number in `cmd/piccolo/version.txt` has to
 grow for an update to be offered. `PiccoloDrive.zip` is the same file for people to download:
 it is not signed, and Edge hides such a program behind two menus when it comes alone. In a
 ZIP file it comes through Edge and Chrome, and only Windows itself asks once.
+
+`ffmpeg.exe` and `winfsp.msi` are in the source as they are, so nothing but Go is needed.
 
 For a new version write its number into `version.txt`, run `./build.sh` (it also renews two
 files that belong to the source, the resources and the licences in `cmd/piccolo`), and push a
@@ -220,6 +225,47 @@ home's other connections did not notice 6,000 open ports (new ones all answered,
 lost). A phone on mobile data came straight in 0.3 seconds on Dec 26. Not tried: a really
 different home or company network, and an IPv6 line.
 
+## Proxies
+
+Nobody can edit a film of 500 Mbit/s over a line of 20. So editors use small copies, "proxies",
+in a folder `Proxy` beside the originals, under the same name. DaVinci Resolve takes them by
+itself, also when they arrive after the film is in the project (within a minute). Every new
+project needs one click: Playback, Proxy Handling, Prefer Proxies. Premiere Pro wants to be shown
+them ("Attach Proxies"; not tried).
+
+Our app makes them (`core/small`) on the computer that adds a film, one after the other, while
+nobody else needs the processor. The others have the proxy long before the film itself, because
+small files are sent first. "Make proxies of films" in the app's menu switches it off.
+
+- A proxy has at most Full HD, in H.264 with at most 8 Mbit/s, and a whole picture every half
+  second, for quick jumps. It has the same pictures at the same times, the same timecode and all
+  sound tracks. Resolve needs that: it refuses a proxy without the timecode of the original, and
+  plays the proxy's sound. Sony's cameras keep the timecode in a note of their own (`sonyTime`).
+- It reads H.264, H.265, ProRes, DNxHD, DNxHR, CineForm, MPEG-2 and MJPEG. RAW formats can only be
+  read by the programs of their makers. Films with transparent parts get none, because a proxy
+  would show them black, and films of 12 Mbit/s or less need none. The app names the films that
+  cannot have one, and why.
+- A film's turn comes when programs here have left the whole disk alone for five seconds. Who
+  copies a folder may bring proxies for it, and those count. After an hour it waits no longer.
+- Ours have a note inside which version of the film they show (`mark`). When a film is saved again,
+  ours is made again. Nobody else's is ever touched.
+- A film stays on this computer until its proxy is made, also after it was sent, unless there is
+  no room for it. So nothing is read over the line for this, and it goes on after a restart. While
+  the box cannot be reached, it waits.
+- `ffmpeg.exe` does the work, a program of its own. `tools/ffmpeg.sh` builds it from the sources of
+  FFmpeg and x264, with only the parts it needs. GitHub builds it again whenever it changes and
+  checks that it is the same, byte for byte. It gets the open file and not its name: otherwise
+  Windows would let nobody rename the film's folder meanwhile. It gets 2 GB of memory at most (an
+  8K film took 1.4), and ends when the app does.
+
+Tried on Dec 28 with the free Resolve 21.2.2 in Windows 11, with films made to look like those of
+a Sony, a GoPro, an iPhone, and with ProRes and XDCAM: Resolve took the proxies and showed the
+same picture as with the original, at three places in each. It took those of films with 50 to 120
+pictures a second too, but not that of a Sony film with 240, where it reads another timecode. Not
+tried: films from real cameras.
+With six threads of a Ryzen 7 8845HS an hour of 4K takes about 40 minutes in H.264 and H.265, and
+20 in ProRes.
+
 ## Rules that hold it together
 
 - **You can only delete or replace what you have seen.** Every request names the
@@ -343,11 +389,26 @@ all of it first, which is no use for a film of 16 GB.
   nothing can be deleted or opened that somebody else holds, a virus scanner for example.
   Linux never shows such faults. All pass there; `TestLongNames` and the line tests that
   need networks of their own are skipped.
+- `FFMPEG=FILE go test ./core/small`: proxies with the real program, which `tools/ffmpeg.sh FILE
+  here` builds. Without it a stand-in does its work.
 - `go test -run TestStraight ./cmd/piccolo-share`: the page through a relay, the film past it.
 - `SEEDS=1+8 KILLS=40 PEOPLE=8 go test -run TestManyKilled ./cmd/piccolo-share`
 
 ## Known limits
 
+- **Proxies** are made of films that programs on Windows save on a disk from now on. Films that
+  are there already get none, nor do those that somebody adds in a browser.
+- A proxy does not help with a film that the editing program cannot read itself. The free Resolve
+  for Windows reads H.264 only with 8 bits.
+- When a film is moved or renamed, its proxy stays where it was. It gets a new one if it is still
+  on this computer.
+- After a power cut at a computer, a film that was on its way to the box can be left without a
+  proxy. The app names it.
+- Somebody else gives films other names while they wait here for their proxies, and one of them
+  gets the name that another one had until then: A002 becomes A003, and then A001 becomes A002.
+  Then one is left without a proxy, and the app does not name it.
+- While our app is being updated, the disks are away for a few seconds. Resolve found its films
+  again after that, but stopped answering when the project was changed. So close it first.
 - **Power cuts at the box.** Use a disk with Btrfs, as `box/` does: it was right after 230 of
   230 simulated cuts, and ext4 after 120 of 120. exFAT was right after 54 of 60, NTFS after 52
   and FAT32 after 49. A file that is being moved in that moment can be gone there, because these
@@ -416,6 +477,9 @@ AGPL-3.0, see [LICENSE](./LICENSE). It contains these parts by others:
   released ([source](https://github.com/winfsp/winfsp/tree/v2.2)), under the GPLv3 with an
   exception for open source software (`cmd/piccolo/winfsp.txt`). The exception ends as soon as
   something closed is linked to it or shipped with it.
+- FFmpeg and [x264](https://www.videolan.org/developers/x264.html), under the GPLv2 or later, make
+  the proxies. They are a program of their own, `cmd/piccolo/ffmpeg.exe` (`cmd/piccolo/ffmpeg.txt`).
+  Their sources, as they were used, are beside every version of the app.
 - The font Outfit, under the SIL Open Font License (`core/share/page/OFL.txt`).
 - The Go libraries in `go.mod`. The licences of those in the Windows app are in
   `cmd/piccolo/licences.txt`, which the app also puts beside itself.
