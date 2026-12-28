@@ -36,7 +36,7 @@ func (s *Server) putDirect(who person, w http.ResponseWriter, r *http.Request) e
 	if part != direct.Usual && part != direct.Opens && part != direct.Tries {
 		return refuse(wire.Bad, "the box cannot do that")
 	}
-	answer, err := s.Direct.Offer(r.Context(), id, string(b), part)
+	answer, err := s.Direct.Offer(r.Context(), id, s.called(who), string(b), part)
 	if errors.Is(err, direct.ErrFull) {
 		return refuse(wire.Busy, "%v", err)
 	} else if err != nil {

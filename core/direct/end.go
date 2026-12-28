@@ -393,6 +393,7 @@ type peer struct {
 	mark      [4]byte // ours begin with it
 	lead      bool    // we are the visitor, who says which way is used
 	one       bool    // it is one of many lines a browser tries
+	who       string  // what the log calls the visitor, with the address; or nothing
 	far       atomic.Pointer[offer]
 	said      string // our answer
 	home      bool   // it is in the same home

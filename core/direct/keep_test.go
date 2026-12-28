@@ -202,7 +202,7 @@ func TestFull(t *testing.T) {
 	for i := range 500 {
 		all.Go(func() {
 			p := e.newPeer(fmt.Sprintf("%s-%d", random(12), i))
-			switch _, err := h.Offer(context.Background(), p.id, p.words("0", p.mine()), Opens); {
+			switch _, err := h.Offer(context.Background(), p.id, "", p.words("0", p.mine()), Opens); {
 			case err == nil:
 				in.Add(1)
 			case errors.Is(err, ErrFull):

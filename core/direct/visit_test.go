@@ -17,7 +17,7 @@ func through(h *Host) Say {
 	return func(ctx context.Context, id, offer string, part Part) (string, error) {
 		time.Sleep(25 * time.Millisecond)
 		defer time.Sleep(25 * time.Millisecond)
-		return h.Offer(ctx, id, offer, part)
+		return h.Offer(ctx, id, "", offer, part)
 	}
 }
 

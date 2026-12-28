@@ -155,7 +155,7 @@ func come(ctx context.Context, h *Host, place func(*webrtc.SettingEngine), id st
 	case <-time.After(time.Second):
 	}
 	time.Sleep(25 * time.Millisecond) // through the relay
-	a, err := h.Offer(ctx, id, pc.LocalDescription().SDP, part)
+	a, err := h.Offer(ctx, id, "visitor test", pc.LocalDescription().SDP, part)
 	if err != nil {
 		return nil, err
 	}
@@ -547,7 +547,7 @@ func TestStrangers(t *testing.T) {
 	w := newWorld()
 	h, _ := begin(t, w, "HQ-A", "", hello)
 	for _, s := range []string{"", "v=0", "a=ice-ufrag:abcd\r\na=ice-pwd:0123456789012345678901\r\na=fingerprint:sha-256 AB", strings.Repeat("a", 1<<16)} {
-		if _, err := h.Offer(context.Background(), "x", s, Usual); err != errOffer {
+		if _, err := h.Offer(context.Background(), "x", "", s, Usual); err != errOffer {
 			t.Errorf("%.40q is taken: %v", s, err)
 		}
 	}

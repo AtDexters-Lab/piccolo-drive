@@ -45,6 +45,9 @@ type Server struct {
 	// "Films/Hello.mp4".
 	First string
 
+	// Visitors says that the log names visitors and their addresses.
+	Visitors bool
+
 	// Direct lets browsers come straight to the box, past the relay. Without it
 	// everything goes through the relay.
 	Direct *direct.Host
@@ -415,6 +418,9 @@ func (s *Server) getChanges(who person, w http.ResponseWriter, r *http.Request) 
 	since := uint64(atoi(arg(r, "since"), 0))
 	c := wire.Changes{Epoch: s.epoch}
 	if s.crowd.here(who) {
+		if s.Visitors {
+			log.Printf("%s is on the disk", s.called(who))
+		}
 		s.feed.nudge()
 	}
 	known := atoi(arg(r, "crowd"), -1) // our app does not ask

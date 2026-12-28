@@ -124,6 +124,8 @@ one packet in 2,000. Which setting the relays use towards visitors is not checke
   it. They have seen all the files anyway. The remedy is new keys, which means a new link.
 - While Namek is away, lines that are open last 10 to 16 minutes, and one that drops
   comes back only with Namek. In the disk's own network nothing changes.
+- `-visitors` lets the box's log name everybody who comes: the name they gave, a short mark
+  for their computer, and their address. That is personal data, so it is off by itself.
 - Namek's library does not compile for Windows (`pkg/tpmdevice` and `pkg/swtpm` need a
   build tag each). The app needs that once it speaks for a disk on the laptop itself.
 

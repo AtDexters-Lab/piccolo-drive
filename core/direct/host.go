@@ -91,8 +91,9 @@ const (
 )
 
 // Offer takes a visitor's offer and returns the answer. With the same id again
-// it takes more addresses of the same visitor.
-func (h *Host) Offer(ctx context.Context, id, sdp string, part Part) (string, error) {
+// it takes more addresses of the same visitor. If who is not empty, the log
+// speaks of the visitor by it, and says the address.
+func (h *Host) Offer(ctx context.Context, id, who, sdp string, part Part) (string, error) {
 	o, err := readOffer(sdp)
 	if err != nil {
 		return "", err
@@ -103,6 +104,7 @@ func (h *Host) Offer(ctx context.Context, id, sdp string, part Part) (string, er
 	if v == nil {
 		h.known(ctx)
 		v = h.newPeer(id)
+		v.who = who
 		v.one = part == Opens // with our app, the usual offer has come before
 		v.far.Store(&o)
 		v.said = v.answer(v.places())
@@ -268,7 +270,7 @@ func (h *Host) run(v *peer) {
 			err = errors.New("no way was found")
 		}
 		if v.ctx.Err() == nil && !v.one {
-			log.Printf("a visitor did not come straight to us: %v", err)
+			log.Printf("%s did not come straight to us: %v", v.called(), err)
 		}
 		return
 	}
@@ -285,9 +287,29 @@ func (h *Host) run(v *peer) {
 	if err != nil || !late.Stop() {
 		return
 	}
-	log.Printf("a visitor came straight to us after %v, through %s", time.Since(v.since).Round(time.Millisecond), v.how())
+	log.Printf("%s came straight to us after %v, through %s", v.called(), time.Since(v.since).Round(time.Millisecond), v.how())
 	talk(v.ctx, a, s, h.serve, func() { h.only(v) })
-	log.Printf("a visitor who came straight has left after %v, with %.1f MB", time.Since(v.since).Round(time.Second), float64(a.BytesSent()+a.BytesReceived())/1e6)
+	log.Printf("%s who came straight has left after %v, with %.1f MB", v.called(), time.Since(v.since).Round(time.Second), float64(a.BytesSent()+a.BytesReceived())/1e6)
+}
+
+// called is what the log calls a visitor.
+func (p *peer) called() string {
+	if p.who == "" {
+		return "a visitor"
+	}
+	var from []string
+	if x := p.now.Load(); x != nil {
+		from = append(from, x.to.Addr().String())
+	} else {
+		p.mu.Lock()
+		for _, a := range p.addrs {
+			if s := a.Addr().String(); !a.Addr().IsPrivate() && !slices.Contains(from, s) {
+				from = append(from, s)
+			}
+		}
+		p.mu.Unlock()
+	}
+	return p.who + " from " + cmp.Or(strings.Join(from, " or "), "an unknown address")
 }
 
 // how says in words which way is used.

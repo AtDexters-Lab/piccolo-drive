@@ -72,6 +72,20 @@ func (p person) bin() string {
 	return own + "/bins/" + strings.ToLower(base32.StdEncoding.EncodeToString(h[:5]))
 }
 
+// called is what the log calls somebody: a short mark for the computer, and the
+// name if there is one. It is empty if the log is not to speak of visitors.
+func (s *Server) called(who person) string {
+	if !s.Visitors {
+		return ""
+	}
+	h := sha256.Sum256([]byte(who.device))
+	t := "visitor " + strings.ToLower(base32.StdEncoding.EncodeToString(h[:5]))[:5]
+	if who.name != "" {
+		t += fmt.Sprintf(" (%q)", who.name)
+	}
+	return t
+}
+
 var recycle = wire.Bin[1:]
 
 // locate turns a path from the outside into a path on the disk.

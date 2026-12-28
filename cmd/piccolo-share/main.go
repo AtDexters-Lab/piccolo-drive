@@ -66,6 +66,7 @@ func main() {
 	state := flag.String("state", "", "file that keeps the link and the keys (default: on the disk)")
 	app := flag.String("app", "", "where our app for Windows can be had, so the page offers it")
 	first := flag.String("first", "", "a file on the disk that somebody new sees first, such as Films/Hello.mp4")
+	visitors := flag.Bool("visitors", false, "write the names and addresses of visitors into the log")
 	plain := flag.Bool("plain", false, "no encryption, only for measuring")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
@@ -98,7 +99,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s.App, s.First = *app, *first
+	s.App, s.First, s.Visitors = *app, *first, *visitors
 	if id := share.DiskID(*dir); k.Disk != id || k.Name != *name {
 		k.Disk, k.Name = id, *name
 		if err := k.save(*dir, *state); err != nil {
