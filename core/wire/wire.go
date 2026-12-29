@@ -15,7 +15,7 @@ const (
 	HeaderName = "X-Piccolo-Name"
 	// HeaderDevice tells two computers of the same person apart.
 	HeaderDevice = "X-Piccolo-Device"
-	// HeaderClass says how urgent a read is: Waiting, Ahead or Background.
+	// HeaderClass says how urgent a read is: Waiting, Ahead, Background or Spare.
 	HeaderClass = "X-Piccolo-Class"
 	// HeaderOnce names a change. Asking again under the same name returns the
 	// same answer without doing it twice.
@@ -28,6 +28,10 @@ const (
 	Waiting    = 0 // a program is standing still until this arrives
 	Ahead      = 1 // the program will probably want this next
 	Background = 2 // nice to have
+
+	// Spare is for reading a whole film that needs a small copy. The box answers only
+	// while nobody else uses the disk, and only computers in the same home.
+	Spare = 4 // package link has a use for 3
 )
 
 // Hello describes the disk behind a link.
@@ -43,7 +47,8 @@ type Hello struct {
 	// them it finds a straight way to the box, past the relay.
 	Lookup []string `json:"lookup,omitempty"`
 	// Pairs says that the box keeps films and their small copies together, see
-	// package films. Older ones do not, and then our app does what it can.
+	// package films, and that it names films that have none. Older ones do not, and
+	// then our app does what it can.
 	Pairs bool `json:"pairs,omitempty"`
 }
 
@@ -194,6 +199,7 @@ const (
 	Gone     = "gone"      // somebody has deleted or replaced this file, so it need not be sent any more
 	Full     = "full"
 	Long     = "long" // the disk does not take such a long name
+	Far      = "far"  // only computers in the same home as the disk get this
 	Bad      = "bad"
 	Broken   = "broken"
 )

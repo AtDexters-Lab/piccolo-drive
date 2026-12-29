@@ -38,7 +38,9 @@ var Pace = struct {
 	First time.Duration // when all of the disk is looked at after the start
 	Again time.Duration // and after how long once more
 	Empty time.Duration // when a folder goes after its last small copy
-}{2500 * time.Millisecond, 10 * time.Minute, time.Minute, 24 * time.Hour, time.Minute}
+	Own   time.Duration // how long the computer that has added a film has time to make the copy itself; see lend.go
+	Idle  time.Duration // when others may fetch one, after somebody has used the disk. Whoever plays a film often stops reading for a moment.
+}{2500 * time.Millisecond, 10 * time.Minute, time.Minute, 24 * time.Hour, time.Minute, time.Hour, 2 * time.Second}
 
 // pairs is what we know about films and their small copies.
 type pairs struct {
@@ -48,6 +50,7 @@ type pairs struct {
 	changed bool                 // none is not on the disk like this
 	lacking map[string][]film    // films that need a copy, by their folder
 	back    map[string]time.Time // when an app has made a folder again, only to put a file there
+	loans   map[string]loan      // films that a computer is making a copy of, by their version
 
 	pen sync.Mutex // held while none is written down
 }
@@ -98,7 +101,7 @@ const backFor = time.Hour
 func (s *Server) openPairs() {
 	p := &s.pairs
 	p.marks, p.none = map[string]shown{}, map[string]string{}
-	p.lacking, p.back = map[string][]film{}, map[string]time.Time{}
+	p.lacking, p.back, p.loans = map[string][]film{}, map[string]time.Time{}, map[string]loan{}
 	b, err := s.root.ReadFile(noneFile)
 	if err == nil {
 		err = json.Unmarshal(b, &p.none)
@@ -468,14 +471,18 @@ func (p *pairing) step() (wait time.Duration) {
 	}
 	p.next = now.Add(Pace.Again)
 	p.all, p.gone = []string{"."}, map[string]bool{}
+	arriving := s.arrivals.any()
 	s.pairs.mu.Lock()
 	defer s.pairs.mu.Unlock()
-	for k := range s.pairs.none {
-		p.gone[k] = true
+	for k, why := range s.pairs.none {
+		if why == taken || !arriving { // nobody knows yet what the content of those will be
+			p.gone[k] = true
+		}
 	}
 	clear(s.pairs.marks) // what is still there comes back on the way
 	clear(s.pairs.lacking)
 	maps.DeleteFunc(s.pairs.back, func(_ string, t time.Time) bool { return time.Since(t) > backFor })
+	maps.DeleteFunc(s.pairs.loans, func(_ string, x loan) bool { return len(x.bad) == 0 && now.After(x.until) })
 	return 0
 }
 
@@ -497,7 +504,7 @@ func (s *Server) forgetNone(gone map[string]bool) {
 // before something is done.
 func (p *pairing) pair(dir string) (folders []string) {
 	s := p.s
-	s.gate.step(wire.Background)
+	s.gate.step(wire.Spare)
 	names, err := s.namesIn(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		p.gone = nil // nobody knows which films are in there
@@ -527,7 +534,7 @@ func (p *pairing) pair(dir string) (folders []string) {
 	there, right := map[string]bool{}, map[string]bool{} // small copies with these names
 	old := map[string]bool{}                             // films that have one, but of before a program has changed them
 	for _, at := range copies {
-		s.gate.step(wire.Background)
+		s.gate.step(wire.Spare)
 		c, ok := s.copyAt(at)
 		if s.ctx.Err() != nil {
 			return nil

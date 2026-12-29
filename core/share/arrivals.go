@@ -362,6 +362,13 @@ func (as *arrivals) cutLocked(a *arrival) {
 	}
 }
 
+// any reports whether anything is arriving at all.
+func (as *arrivals) any() bool {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	return len(as.all) > 0
+}
+
 func (as *arrivals) get(id string) *arrival {
 	as.mu.Lock()
 	defer as.mu.Unlock()

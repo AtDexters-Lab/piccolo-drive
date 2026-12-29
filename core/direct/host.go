@@ -288,7 +288,7 @@ func (h *Host) run(v *peer) {
 		return
 	}
 	log.Printf("%s came straight to us after %v, through %s", v.called(), time.Since(v.since).Round(time.Millisecond), v.how())
-	talk(v.ctx, a, s, h.serve, func() { h.only(v) })
+	talk(context.WithValue(v.ctx, visitor{}, v), a, s, h.serve, func() { h.only(v) })
 	log.Printf("%s who came straight has left after %v, with %.1f MB", v.called(), time.Since(v.since).Round(time.Second), float64(a.BytesSent()+a.BytesReceived())/1e6)
 }
 
@@ -326,6 +326,26 @@ func (p *peer) how() string {
 		s += " in the same home"
 	}
 	return s
+}
+
+type visitor struct{} // finds the peer in what a request brings along
+
+// AtHome reports whether a request has come straight from a computer in the same home,
+// so that nothing they send each other uses anybody's internet line.
+func AtHome(ctx context.Context) bool {
+	p, ok := ctx.Value(visitor{}).(*peer)
+	return ok && p.inside()
+}
+
+func (p *peer) inside() bool {
+	x := p.now.Load()
+	if x == nil {
+		return false
+	}
+	if x.d.kind == six { // all computers of one home have the first half of the address in common
+		return netip.PrefixFrom(x.d.at, 64).Contains(x.to.Addr())
+	}
+	return x.to.Addr().IsPrivate()
 }
 
 // only ends what else a browser has tried with, because it has taken this line.

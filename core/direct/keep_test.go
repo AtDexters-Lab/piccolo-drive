@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -314,6 +315,30 @@ func TestGoodbye(t *testing.T) {
 		l.Close()
 		stop()
 		<-done
+	}
+}
+
+func TestAtHome(t *testing.T) {
+	ours := &door{kind: six, at: netip.MustParseAddr("2001:db8:1:2::5")}
+	for to, want := range map[string]bool{
+		"192.168.0.7": true, "10.1.2.3": true, "172.20.0.1": true, "203.0.113.7": false, "100.70.1.2": false,
+		"2001:db8:1:2:aaaa::9": true, "2001:db8:1:3::9": false,
+	} {
+		x := &path{way: way{d: &door{kind: first}, to: netip.AddrPortFrom(netip.MustParseAddr(to), 5000)}}
+		if x.to.Addr().Is6() {
+			x.d = ours
+		}
+		p := &peer{home: true} // it has the same address in the internet, as many customers of one provider do
+		ctx := context.WithValue(t.Context(), visitor{}, p)
+		if AtHome(ctx) {
+			t.Error("without a way")
+		}
+		if p.now.Store(x); AtHome(ctx) != want {
+			t.Errorf("%s: %v", to, !want)
+		}
+	}
+	if AtHome(t.Context()) {
+		t.Error("nobody has come straight")
 	}
 }
 

@@ -236,6 +236,7 @@ func (s *Server) inner() *http.ServeMux {
 	on("DELETE /v1/new/{id}", s.deleteNew)
 	on("PUT /v1/new/{id}/look/{part}", s.putLook)
 	on("GET /v1/find", s.getFind)
+	on("POST /v1/film", s.postFilm)
 	on("GET /f/{path...}", s.getShown)
 	on("GET /look/{look}/{part}", s.getLook)
 	on("GET /card.jpg", s.getCard)
@@ -310,6 +311,7 @@ var statusOf = map[string]int{
 	wire.Gone:     http.StatusGone,
 	wire.Full:     http.StatusInsufficientStorage,
 	wire.Long:     http.StatusBadRequest,
+	wire.Far:      http.StatusForbidden,
 	wire.Bad:      http.StatusBadRequest,
 }
 
@@ -646,6 +648,7 @@ func (s *Server) putNew(who person, w http.ResponseWriter, r *http.Request) erro
 		stillReading(w)
 		buf := make([]byte, 64<<10)
 		n, err := io.ReadFull(r.Body, buf)
+		s.gate.use()
 		if n > 0 {
 			held = append(held, buf[:n])
 		}
@@ -804,6 +807,11 @@ func (s *Server) openNow(rel, ver string) (x opened, err error) {
 
 func (s *Server) getFile(who person, w http.ResponseWriter, r *http.Request) error {
 	class := int(atoi(r.Header.Get(wire.HeaderClass), 0))
+	if class >= wire.Spare && !near(r) {
+		return refuse(wire.Far, "only computers in the home of this disk get whole films")
+	} else if class >= wire.Spare && !s.gate.quiet() {
+		return refuse(wire.Busy, "somebody else uses the disk")
+	}
 	v := arg(r, "v")
 	rel, err := s.locate(who, arg(r, "p"))
 	if err != nil {

@@ -3,10 +3,12 @@ package films
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"math/rand/v2"
 	"path"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 )
@@ -75,6 +77,47 @@ func TestShown(t *testing.T) {
 }
 
 // Some disks round the time of a file, by up to two seconds.
+func TestLength(t *testing.T) {
+	film := func(version byte, ticks uint32, all uint64) []byte {
+		b := []byte{version, 0, 0, 0}
+		if version == 1 {
+			b = append(b, make([]byte, 16)...)
+			b = binary.BigEndian.AppendUint32(b, ticks)
+			b = binary.BigEndian.AppendUint64(b, all)
+		} else {
+			b = append(b, make([]byte, 8)...)
+			b = binary.BigEndian.AppendUint32(b, ticks)
+			b = binary.BigEndian.AppendUint32(b, uint32(all))
+		}
+		return box("moov", box("mvhd", append(b, make([]byte, 80)...)))
+	}
+	of := func(b []byte) time.Duration { return Length(bytes.NewReader(b), int64(len(b))) }
+	for _, x := range []struct {
+		what string
+		b    []byte
+		want time.Duration
+	}{
+		{"usual", film(0, 24000, 60000), 2500 * time.Millisecond},
+		{"longer than any film", film(1, 1000, 5_000_000_000), 0},
+		{"long", film(1, 90000, 90000*7200), 2 * time.Hour},
+		{"it does not know", film(0, 1000, math.MaxUint32), 0},
+		{"no ticks", film(0, 0, 60000), 0},
+		{"nothing in it yet", film(0, 1000, 0), 0},
+		{"nonsense", film(1, 1, math.MaxUint64), 0},
+		{"cut off", film(0, 24000, 60000)[:30], 0},
+		{"cut off later", box("moov", box("mvhd", make([]byte, 19))), 0},
+		{"cut off in a long one", box("moov", box("mvhd", append([]byte{1}, make([]byte, 28)...))), 0},
+		{"no film", []byte("no film at all"), 0},
+	} {
+		if got := of(x.b); got != x.want {
+			t.Errorf("%s: %v, want %v", x.what, got, x.want)
+		}
+	}
+	if !Light(12e6/8*10, 10*time.Second) || Light(12e6/8*10+1, 10*time.Second) || Light(1, 0) || !Light(1<<20, time.Hour) {
+		t.Error("12 Mbit a second is not much")
+	}
+}
+
 func TestSame(t *testing.T) {
 	a := Of(wire.Entry{Size: 5, MTime: 1_760_000_000_123})
 	for ms, is := range map[int64]bool{0: true, -3: true, 7: true, -1999: true, 1877: true, 2001: false, -60_000: false} {
