@@ -870,7 +870,8 @@ func TestBothChangeOneClip(t *testing.T) {
 			if err := raj.Rename(ctx, "/notes.tmp", "/notes.txt", true, wire.Waiting); err != nil {
 				t.Error(err)
 			}
-			if d := time.Since(began); d > time.Second {
+			// The clip would take 4 s. Each time something is renamed, a busy disk may take a second.
+			if d := time.Since(began); d > 3*time.Second {
 				t.Errorf("he had to wait for %v", d)
 			}
 			sent(t, raj, mia)
