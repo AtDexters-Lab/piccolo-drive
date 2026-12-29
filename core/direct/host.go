@@ -346,8 +346,13 @@ func (p *peer) how() string {
 
 type visitor struct{} // finds the peer in what a request brings along
 
-// Visitor tells those apart who have come straight to the box. It is nil for others.
-func Visitor(ctx context.Context) any { return ctx.Value(visitor{}) }
+// Visitor is the name of somebody who has come straight to the box. For others it is empty.
+func Visitor(ctx context.Context) string {
+	if p, ok := ctx.Value(visitor{}).(*peer); ok {
+		return p.id
+	}
+	return ""
+}
 
 // AtHome reports whether a request has come straight from a computer in the same home,
 // so that nothing they send each other uses anybody's internet line.

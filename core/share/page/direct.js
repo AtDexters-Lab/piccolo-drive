@@ -131,7 +131,7 @@ window.DirectLine = (base, lookup, who, tell) => {
   /* soon waits a moment for a line that is about to open, and for the worker. Where the first try did not work,
      nobody waits for the next one, and nobody waits at all where films cannot use the line. */
   const soon = async ms => {
-    if (hopeless) return;
+    if (hopeless && !WORKER?.controller) return;
     const end = Date.now() + ms, left = to => new Promise(ok => { hopes.push(ok); setTimeout(ok, to - Date.now()); });
     for (;;) {
       const to = on ? hopeless || WORKER.controller ? 0 : end : Math.min(end, until); if (Date.now() >= to) break;

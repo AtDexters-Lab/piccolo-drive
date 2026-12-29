@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -106,8 +107,11 @@ type door struct {
 
 type guest struct {
 	net.Conn
-	door *door
+	door   *door
+	number uint64 // no other one ever has it
 }
+
+var guests atomic.Uint64
 
 func (d *door) Accept() (net.Conn, error) {
 	for {
@@ -115,7 +119,7 @@ func (d *door) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		g := &guest{c, d}
+		g := &guest{c, d, guests.Add(1)}
 		d.mu.Lock()
 		full := len(d.all) >= mostGuests
 		var out *guest

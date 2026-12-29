@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -177,8 +178,8 @@ func TestPublicBehind(t *testing.T) {
 	p := d.public()
 	p.every, p.rest = 40*time.Millisecond, 200*time.Millisecond
 	file := filepath.Join(t.TempDir(), "cpu.stat")
-	used := 0
-	uses := func(us int) {
+	var used int64
+	uses := func(us int64) {
 		used += us
 		os.WriteFile(file+".new", fmt.Appendf(nil, "usage_usec %d\nuser_usec 5\n", used), 0o644)
 		os.Rename(file+".new", file)
@@ -186,7 +187,7 @@ func TestPublicBehind(t *testing.T) {
 	if p.Behind(t.Context(), file) == nil {
 		t.Error("there is no such file")
 	}
-	uses(1e9)
+	uses(3e9) // an int on the TV box cannot hold that
 	if err := p.Behind(t.Context(), file); err != nil {
 		t.Fatal(err)
 	}
@@ -267,13 +268,20 @@ func TestPublicRelayed(t *testing.T) {
 		left  float64
 	}{{0, 86000, 0, 400}, {0, 500, 100 * time.Second, -100}, {time.Minute, 0, 40 * time.Second, -40}, {time.Hour, 60, 0, 3500}, {48 * time.Hour, 400, 0, 86000}} {
 		now = now.Add(x.after)
-		if d := b.take(x.n, now); (d-x.wait).Abs() > time.Millisecond || math.Abs(b.left(now)-x.left) > .01 {
+		if d := b.take(x.n, 0, now); (d-x.wait).Abs() > time.Millisecond || math.Abs(b.left(now)-x.left) > .01 {
 			t.Errorf("%+v: %v, %.2f left", x, d, b.left(now))
 		}
 	}
+	b = bucket{most: 86400, day: 86400, gone: 86400, at: now}
+	if d := b.take(100, 60, now); (d - 40*time.Second).Abs() > time.Millisecond {
+		t.Errorf("60 of 100 may be missing, and it takes %v", d)
+	}
 
 	p := NewPublic()
-	p.speed, p.relayed, p.each = 1e12, bucket{most: aFilm + 10*onePiece, day: 1}, bucket{most: 4 * onePiece, day: 1}
+	if p.each.day*float64(p.most) > p.relayed.day {
+		t.Error("a few who copy all day long take it from everybody else")
+	}
+	p.speed, p.relayed, p.each = 1e12, bucket{most: 2*aFilm + 10*onePiece, day: 1}, bucket{most: 4 * onePiece, day: 1}
 	visit := func(name string) *taker {
 		v, _ := p.enter(person{device: name}, httptest.NewRequest("GET", "/", nil))
 		return v
@@ -365,16 +373,46 @@ func TestPublicByRelay(t *testing.T) {
 	if p.mu.Lock(); p.all["asha-pc"].relayed.gone == 0 {
 		t.Error("nobody has counted that for this visitor")
 	}
-	p.relayed.gone = p.relayed.most + 1e6 // that takes 17 s
 	p.mu.Unlock()
-	for what, want := range map[string]int{file: 0, script: 0, page: 503, news: 200} {
-		if code, took := gets(relay, what); code != want || want != 0 && took > 200*time.Millisecond {
-			t.Errorf("%s through the relay: %d after %v", what, code, took)
+	// The second time somebody has asked for our words again and again.
+	for missing, want := range map[float64]map[string]int{1e6: {file: 0, script: 200, page: 503, news: 200}, words + 1e6: {file: 0, script: 0, page: 0, news: 0}} {
+		for what, want := range want {
+			p.mu.Lock()
+			p.relayed.gone, p.relayed.at = p.relayed.most+missing, time.Now() // a MB takes 17 s
+			p.mu.Unlock()
+			if code, took := gets(relay, what); code != want || want != 0 && took > 200*time.Millisecond {
+				t.Errorf("%s through the relay, when %.0f MB are missing: %d after %v", what, missing/1e6, code, took)
+			}
+		}
+		if code, _ := gets(straight, file); code != 200 {
+			t.Errorf("straight, when %.0f MB are missing: %d", missing/1e6, code)
 		}
 	}
-	if code, _ := gets(straight, file); code != 200 {
-		t.Errorf("straight: %d", code)
+	// Browsers do not say who they are when they play a film.
+	p.mu.Lock()
+	p.relayed.gone = 0
+	clear(p.all)
+	p.mu.Unlock()
+	for _, x := range []struct{ connections, asks int }{{1, 5}, {5, 1}} {
+		for range x.connections {
+			c := &http.Client{Transport: &http.Transport{}}
+			for range x.asks {
+				resp, err := c.Get(relay + file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+			c.CloseIdleConnections()
+			runtime.GC() // so that the next one gets the same place in memory
+		}
 	}
+	p.mu.Lock()
+	if n := len(p.all); n != 6 {
+		t.Errorf("%d visitors have come through 6 connections", n)
+	}
+	p.mu.Unlock()
 	stop()
 	<-done
 }
@@ -383,7 +421,7 @@ func TestPublicByRelay(t *testing.T) {
 func TestPublicRemembers(t *testing.T) {
 	p := NewPublic()
 	r := httptest.NewRequest("GET", "/", nil)
-	for name, n := range map[string]int{"a lot": 400e6, "a little": 1000, "nothing": 0} {
+	for name, n := range map[string]int{"a lot": 40e6, "a little": 100, "nothing": 0} {
 		v, leave := p.enter(person{device: name}, r)
 		if n > 0 {
 			p.pay(t.Context(), v, n, true)

@@ -172,8 +172,9 @@ save there, and can never send it.
   with `"why":"full"` or `"busy"`.
 - Whoever is inside is not refused anything because of all this. It only takes longer.
 - Films of more than 200 MB play, but browsers cannot download them.
-- Traffic through our relays costs money. 5 GB can go at once and 5 GB a day after that, for one
-  visitor 500 MB at once.
+- Traffic through our relays costs money. All visitors together can get 5 GB that way at once and
+  5 GB a day after that, and one of them 1 GB and 500 MB. Whoever has used that up gets so little
+  that films stop and our app reports an error, until the next day.
 - Straight to the box there is only the usual way (see below). Many ports at a time would fill the
   tables of the routers there, and people who work on the disk need those. So visitors behind two
   routers, or whose provider changes ports, come through a relay.

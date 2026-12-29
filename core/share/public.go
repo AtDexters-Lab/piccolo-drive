@@ -48,14 +48,15 @@ const (
 	still    = 20 * time.Second // who has got nothing for so long does not count
 	aLot     = 1 << 20          // less than that is only a look at the page, or news
 	aFilm    = 100e6
+	words    = 50e6 // so much of what we say ourselves goes through a relay when nothing is left
 	onePiece = 32 << 10
 )
 
 func NewPublic() *Public {
 	return &Public{
-		limits: limits{speed: 20e6 / 8, slow: 3e6 / 8, works: .05, every: 2 * time.Second, rest: 20 * time.Second, most: 8, whole: 200e6, each: bucket{most: 500e6, day: 5e9}},
+		limits: limits{speed: 20e6 / 8, slow: 3e6 / 8, works: .05, every: 2 * time.Second, rest: 20 * time.Second, most: 8, whole: 200e6, each: bucket{most: 1e9, day: 500e6}},
 		all:    map[string]*taker{},
-		// So no day has more than 10 GB.
+		// No day has more than 10 GB, and whoever copies all day long does not take it from the others.
 		relayed: bucket{most: 5e9, day: 5e9},
 	}
 }
@@ -95,7 +96,7 @@ func timeOf(file string) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	var n int64 // on the TV box an int is full after 36 minutes
 	if _, err := fmt.Sscanf(string(b), "usage_usec %d", &n); err != nil {
 		return 0, fmt.Errorf("%s is not a cpu.stat: %w", file, err)
 	}
@@ -114,11 +115,11 @@ func (b *bucket) left(now time.Time) float64 {
 	return b.most - b.gone
 }
 
-// take returns how long it takes until n more bytes are in there.
-func (b *bucket) take(n int, now time.Time) time.Duration {
+// take returns how long n more bytes have to wait: until no more than so many are missing.
+func (b *bucket) take(n int, missing float64, now time.Time) time.Duration {
 	left := b.left(now) - float64(n)
 	b.gone += float64(n)
-	return time.Duration(max(0, -left) / b.day * 24 * float64(time.Hour))
+	return time.Duration(max(0, -left-missing) / b.day * 24 * float64(time.Hour))
 }
 
 // taker is a visitor who is being sent something: a computer that says which
@@ -132,9 +133,9 @@ type taker struct {
 }
 
 func (p *Public) enter(who person, r *http.Request) (v *taker, leave func()) {
-	key := who.device
-	if key == "" { // only the connection's name, or it would stay in our memory
-		key = fmt.Sprintf("%p", cmp.Or(r.Context().Value(guestKey{}), direct.Visitor(r.Context())))
+	key := cmp.Or(who.device, direct.Visitor(r.Context()))
+	if g, ok := r.Context().Value(guestKey{}).(*guest); ok && key == "" {
+		key = fmt.Sprint(g.number)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -177,7 +178,7 @@ func (p *Public) why() string {
 			n++
 		}
 	}
-	if n >= p.most || p.relayed.left(now) < aFilm {
+	if n >= p.most || p.relayed.left(now) < aFilm*float64(n+1) { // there has to be enough for those who are inside, too
 		return whyFull
 	}
 	return ""
@@ -193,11 +194,15 @@ type waiter struct {
 // pay counts n more bytes that go through our relays, because those cost money. If
 // too much has gone already, content waits until there is enough again.
 func (p *Public) pay(ctx context.Context, v *taker, n int, content bool) error {
+	missing := float64(words)
+	if content {
+		missing = 0
+	}
 	p.mu.Lock()
 	now := time.Now()
-	d := max(p.relayed.take(n, now), v.relayed.take(n, now))
+	d := max(p.relayed.take(n, missing, now), v.relayed.take(n, missing, now))
 	p.mu.Unlock()
-	if d == 0 || !content {
+	if d == 0 {
 		return nil
 	}
 	select {
@@ -292,7 +297,7 @@ func (p *Public) limited(who person, w http.ResponseWriter, r *http.Request) (ht
 }
 
 // content is not what we say ourselves, such as that there are too many visitors.
-var content = regexp.MustCompile(`^/(v1/file$|f/|look/|card\.jpg$|a/)`)
+var content = regexp.MustCompile(`^/(v1/file$|f/|look/|card\.jpg$)`)
 
 func (x *slowly) Unwrap() http.ResponseWriter { return x.ResponseWriter }
 func (x *slowly) Flush()                      { http.NewResponseController(x.ResponseWriter).Flush() }
