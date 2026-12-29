@@ -449,7 +449,7 @@ func TestNewVersion(t *testing.T) {
 // from before, and nobody has to hear about that.
 func TestFewBytes(t *testing.T) {
 	b := newBench(t)
-	s, u := b.sit("Raj", t.TempDir()), b.sit("Asha", t.TempDir())
+	s, u := b.sit("Mia", t.TempDir()), b.sit("Asha", t.TempDir())
 	s.save("/A.mov", shot(play{Of: "A"}, mb))
 	s.save("/None.mov", shot(play{Kind: "vp9"}, mb))
 	s.rest(1, "/None.mov")
@@ -513,7 +513,7 @@ func testMoved(t *testing.T, b *bench) {
 func TestMovedWithCopy(t *testing.T) {
 	b := newBench(t)
 	home := t.TempDir()
-	s := b.sit("Raj", home)
+	s := b.sit("Mia", home)
 	s.mkdir("/Set")
 	for _, n := range []string{"A", "B", "C"} {
 		s.save("/"+n+".mov", shot(play{Of: n}, mb))
@@ -540,7 +540,7 @@ func TestMovedWithCopy(t *testing.T) {
 	s.rest(1) // those that were ready before are not counted any more
 	until(t, "all sent", func() bool { return s.d.O.Sending().Files == 0 })
 	s.end()
-	s = b.sit("Raj", home)
+	s = b.sit("Mia", home)
 	s.move("/D.mov", "/Set/D2.mov") // all of it is still here
 	b.want("Set/Proxy/D2.mov", "small D")
 	quiet(0)

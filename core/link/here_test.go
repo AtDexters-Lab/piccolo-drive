@@ -844,9 +844,9 @@ func TestSpare(t *testing.T) {
 	b, home := newBox(t, 4000, 0), t.TempDir()
 	b.write("/read.mov", noise(1, 5<<20))
 	used := func() (n int64) {
-		filepath.WalkDir(home, func(_ string, e fs.DirEntry, err error) error {
+		filepath.WalkDir(home, func(p string, e fs.DirEntry, err error) error {
 			if err == nil && e.Type().IsRegular() {
-				if fi, err := e.Info(); err == nil {
+				if fi, err := os.Stat(p); err == nil { // Windows' lists show old sizes of open files
 					n += fi.Size()
 				}
 			}

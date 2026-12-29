@@ -557,7 +557,7 @@ func meanwhile(t *testing.T, loads bool, slow float64) {
 			got := func() string {
 				var all []string
 				filepath.WalkDir(d.dir, func(p string, e os.DirEntry, _ error) error {
-					if rel := strings.TrimPrefix(p, d.dir); strings.Contains(rel, "/Proxy/") && !strings.HasPrefix(rel, "/.piccolo") {
+					if rel := filepath.ToSlash(strings.TrimPrefix(p, d.dir)); strings.Contains(rel, "/Proxy/") && !strings.HasPrefix(rel, "/.piccolo") {
 						all = append(all, rel+": "+d.of(rel))
 					}
 					return nil
@@ -656,11 +656,12 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-// used is how much our app has on a computer.
+// used is how much our app has on a computer. Windows' lists of files show old sizes of
+// those that are open, so we look at each one.
 func used(home string) (n int64) {
-	filepath.WalkDir(home, func(_ string, e os.DirEntry, err error) error {
+	filepath.WalkDir(home, func(p string, e os.DirEntry, err error) error {
 		if err == nil && e.Type().IsRegular() {
-			if fi, err := e.Info(); err == nil {
+			if fi, err := os.Stat(p); err == nil {
 				n += fi.Size()
 			}
 		}
