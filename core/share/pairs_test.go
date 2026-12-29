@@ -39,7 +39,7 @@ func small(of films.ID, upload string) string {
 	return string(slices.Concat(box("ftyp", []byte("qt  ")), box("moov", box("udta", box("\xa9cmt", mark))), box("mdat", []byte("small"))))
 }
 
-const then = 1700000000000
+const then int64 = 1700000000000
 
 // add puts a film on the disk through the link, and returns what is in its small copy.
 // All have the same time, so they are told apart by their length.
