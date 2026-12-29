@@ -520,8 +520,10 @@ all of it first, which is no use for a film of 16 GB.
   the one he goes on with. The remedy would be to note such a request before it is sent.
   Three: the power goes seconds after a file has arrived, and at the next start a program opens
   it before the box has answered for the first time. It can see an older state then. What it
-  changes goes into the copy, and the newer one stays. The remedy would be to let programs wait
-  for that first answer.
+  changes goes into the copy, and the newer one stays. But if the answer comes after it has opened
+  the file and before its first change, the file under it is the newer one from then on, and the
+  change goes in there. A program that writes only parts then mixes both, and the newer one as it
+  was is in `.piccolo/older`. The remedy would be to let programs wait for that first answer.
 - When Windows shuts down, our app makes safe what it can in two seconds. For the rest it notes
   that Windows will do that. If the power goes in just that moment, such a file can have holes.
 - What a program changes in place, in a file it keeps open for long, can be sent a second time
