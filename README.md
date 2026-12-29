@@ -155,6 +155,32 @@ picture WhatsApp shows. Nothing makes looks by itself yet. Without them a browse
 play itself, or a file with the same name in a `Proxy` folder beside it. A film somebody
 adds gets its picture and strip from the browser that adds it.
 
+## A link for looking
+
+With `-readonly` people can open, play and copy everything, and change nothing. Nobody is asked for
+a name, and nobody sees who else is there or how full the disk is. Our app shows such a disk in File
+Explorer from version 0.6 on. Do not give the link to people with an older one: that takes what they
+save there, and can never send it.
+
+`-public` is for such a link that everybody can have, on a website for example
+(`core/share/public.go`):
+
+- All visitors together get 20 Mbit/s, and whoever has had least comes next. With `-behind FILE`,
+  the `cpu.stat` of another service, they get only 3 while that one is at work.
+- While 8 of them are reading, or that service is at work, somebody new gets a page that says so. A
+  website can ask before it shows the link: `GET /d/KEY/open` answers `{"open":true}`, or `false`
+  with `"why":"full"` or `"busy"`.
+- Whoever is inside is not refused anything because of all this. It only takes longer.
+- Films of more than 200 MB play, but browsers cannot download them.
+- Traffic through our relays costs money. 5 GB can go at once and 5 GB a day after that, for one
+  visitor 500 MB at once.
+- Straight to the box there is only the usual way (see below). Many ports at a time would fill the
+  tables of the routers there, and people who work on the disk need those. So visitors behind two
+  routers, or whose provider changes ports, come through a relay.
+
+To have both, a link for work and one for looking, let the program run twice, each time with a
+folder of its own: it keeps its keys and its address in there.
+
 ## Straight to the box
 
 The relays cost money for every byte, so they only bring the page and introduce the two to
