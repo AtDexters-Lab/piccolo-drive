@@ -1,10 +1,12 @@
 package share
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -20,7 +22,7 @@ type Public struct {
 	limits
 
 	mu    sync.Mutex
-	all   map[any]*taker
+	all   map[string]*taker
 	queue []*waiter
 	going bool      // somebody is letting the queue through
 	turn  int64     // of the last one that went out
@@ -39,7 +41,7 @@ type limits struct {
 	rest        time.Duration // how long nobody comes in after it
 	most        int           // visitors at a time
 	whole       int64         // the largest file somebody can download
-	each        float64       // bytes a day through our relays, for one visitor
+	each        bucket        // what goes through our relays for one visitor
 }
 
 const (
@@ -51,9 +53,10 @@ const (
 
 func NewPublic() *Public {
 	return &Public{
-		limits:  limits{speed: 20e6 / 8, slow: 3e6 / 8, works: .05, every: 2 * time.Second, rest: 20 * time.Second, most: 8, whole: 200e6, each: 500e6},
-		all:     map[any]*taker{},
-		relayed: bucket{day: 5e9}, // a day never has more than twice that
+		limits: limits{speed: 20e6 / 8, slow: 3e6 / 8, works: .05, every: 2 * time.Second, rest: 20 * time.Second, most: 8, whole: 200e6, each: bucket{most: 500e6, day: 5e9}},
+		all:    map[string]*taker{},
+		// So no day has more than 10 GB.
+		relayed: bucket{most: 5e9, day: 5e9},
 	}
 }
 
@@ -99,16 +102,16 @@ func timeOf(file string) (time.Duration, error) {
 	return time.Duration(n) * time.Microsecond, nil
 }
 
-// bucket is what may be sent in a day. It fills up again evenly.
+// bucket is what may be sent at once. It fills up again evenly, by so much a day.
 type bucket struct {
-	day, gone float64
-	at        time.Time
+	most, day, gone float64
+	at              time.Time
 }
 
 func (b *bucket) left(now time.Time) float64 {
 	b.gone = max(0, b.gone-b.day*now.Sub(b.at).Hours()/24)
 	b.at = now
-	return b.day - b.gone
+	return b.most - b.gone
 }
 
 // take returns how long it takes until n more bytes are in there.
@@ -129,22 +132,20 @@ type taker struct {
 }
 
 func (p *Public) enter(who person, r *http.Request) (v *taker, leave func()) {
-	var key any = who.device
-	if who.device == "" {
-		if key = r.Context().Value(guestKey{}); key == nil {
-			key = direct.Visitor(r.Context())
-		}
+	key := who.device
+	if key == "" { // only the connection's name, or it would stay in our memory
+		key = fmt.Sprintf("%p", cmp.Or(r.Context().Value(guestKey{}), direct.Visitor(r.Context())))
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
 	for k, x := range p.all {
-		if x.open == 0 && now.Sub(x.last) > still {
+		if x.open == 0 && now.Sub(x.last) > still && x.relayed.left(now) == p.each.most {
 			delete(p.all, k)
 		}
 	}
 	if v = p.all[key]; v == nil {
-		v = &taker{relayed: bucket{day: p.each}}
+		v = &taker{relayed: p.each}
 		p.all[key] = v
 	}
 	v.open++
@@ -189,26 +190,31 @@ type waiter struct {
 	out  chan struct{}
 }
 
+// pay counts n more bytes that go through our relays, because those cost money. If
+// too much has gone already, content waits until there is enough again.
+func (p *Public) pay(ctx context.Context, v *taker, n int, content bool) error {
+	p.mu.Lock()
+	now := time.Now()
+	d := max(p.relayed.take(n, now), v.relayed.take(n, now))
+	p.mu.Unlock()
+	if d == 0 || !content {
+		return nil
+	}
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.relayed.gone -= float64(n)
+	v.relayed.gone -= float64(n)
+	return ctx.Err()
+}
+
 // wait returns when n more bytes may go to a visitor. Whoever has had least is
 // next, however many files somebody else reads at the same time.
-func (p *Public) wait(ctx context.Context, v *taker, n int, relay bool) error {
-	if relay {
-		p.mu.Lock()
-		now := time.Now()
-		d := max(p.relayed.take(n, now), v.relayed.take(n, now))
-		p.mu.Unlock()
-		if d > 0 {
-			select {
-			case <-time.After(d):
-			case <-ctx.Done():
-				p.mu.Lock()
-				p.relayed.gone -= float64(n)
-				v.relayed.gone -= float64(n)
-				p.mu.Unlock()
-				return ctx.Err()
-			}
-		}
-	}
+func (p *Public) wait(ctx context.Context, v *taker, n int) error {
 	p.mu.Lock()
 	now := time.Now()
 	if now.Sub(v.last) >= still {
@@ -270,11 +276,23 @@ func (p *Public) let() {
 // slowly is what an answer to a visitor goes through.
 type slowly struct {
 	http.ResponseWriter
-	p     *Public
-	v     *taker
-	ctx   context.Context
-	relay bool
+	p              *Public
+	v              *taker
+	ctx            context.Context
+	relay, content bool
 }
+
+// limited returns it for one of them, and what is to be called at the end.
+func (p *Public) limited(who person, w http.ResponseWriter, r *http.Request) (http.ResponseWriter, func()) {
+	if p == nil {
+		return w, func() {}
+	}
+	v, leave := p.enter(who, r)
+	return &slowly{w, p, v, r.Context(), far(r), content.MatchString(r.URL.Path)}, leave
+}
+
+// content is not what we say ourselves, such as that there are too many visitors.
+var content = regexp.MustCompile(`^/(v1/file$|f/|look/|card\.jpg$|a/)`)
 
 func (x *slowly) Unwrap() http.ResponseWriter { return x.ResponseWriter }
 func (x *slowly) Flush()                      { http.NewResponseController(x.ResponseWriter).Flush() }
@@ -282,7 +300,13 @@ func (x *slowly) Flush()                      { http.NewResponseController(x.Res
 func (x *slowly) Write(b []byte) (n int, err error) {
 	for n < len(b) && err == nil {
 		some := b[n:min(len(b), n+onePiece)]
-		if err = x.p.wait(x.ctx, x.v, len(some), x.relay); err == nil {
+		if x.relay {
+			err = x.p.pay(x.ctx, x.v, len(some), x.content)
+		}
+		if err == nil {
+			err = x.p.wait(x.ctx, x.v, len(some))
+		}
+		if err == nil {
 			stillWriting(x.ResponseWriter)
 			k := 0
 			k, err = x.ResponseWriter.Write(some)

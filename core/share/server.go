@@ -214,7 +214,11 @@ func (s *Server) shut() {
 // Handler answers our app below /v1/, and browsers below /d/ and the key.
 func (s *Server) Handler() http.Handler {
 	m := s.inner()
-	m.HandleFunc("GET /a/{version}/{file}", getAsset)
+	m.HandleFunc("GET /a/{version}/{file}", func(w http.ResponseWriter, r *http.Request) {
+		w, leave := s.Public.limited(person{}, w, r)
+		defer leave()
+		getAsset(w, r)
+	})
 	m.HandleFunc("/", sorry)
 	m.HandleFunc("/d/{key}", s.byLink(m))
 	m.HandleFunc("/d/{key}/{rest...}", s.byLink(m))
@@ -284,11 +288,8 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, f func(who perso
 		s.fail(w, r, err)
 		return
 	}
-	if s.Public != nil {
-		v, leave := s.Public.enter(who, r)
-		defer leave()
-		w = &slowly{w, s.Public, v, ctx, far(r)}
-	}
+	w, leave := s.Public.limited(who, w, r)
+	defer leave()
 	do := func(w http.ResponseWriter) {
 		if err := f(who, w, r); err != nil {
 			s.fail(w, r, err)

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -232,7 +234,7 @@ func TestPublicShares(t *testing.T) {
 		v, _ := p.enter(person{device: fmt.Sprint(i)}, httptest.NewRequest("GET", "/", nil))
 		for range streams {
 			all.Go(func() {
-				for p.wait(ctx, v, onePiece, false) == nil {
+				for p.wait(ctx, v, onePiece) == nil {
 					got[i].Add(onePiece)
 					if i == 2 {
 						time.Sleep(20 * time.Millisecond) // a film needs only so much
@@ -257,7 +259,7 @@ func TestPublicShares(t *testing.T) {
 // What goes through our relays costs money. When what a day has is used up, it goes
 // on slowly, and one visitor cannot use it up alone.
 func TestPublicRelayed(t *testing.T) {
-	b, now := bucket{day: 86400}, time.Now() // one byte a second
+	b, now := bucket{most: 86400, day: 86400}, time.Now() // one byte a second
 	for _, x := range []struct {
 		after time.Duration
 		n     int
@@ -271,7 +273,7 @@ func TestPublicRelayed(t *testing.T) {
 	}
 
 	p := NewPublic()
-	p.speed, p.relayed.day, p.each = 1e12, aFilm+10*onePiece, 4*onePiece
+	p.speed, p.relayed, p.each = 1e12, bucket{most: aFilm + 10*onePiece, day: 1}, bucket{most: 4 * onePiece, day: 1}
 	visit := func(name string) *taker {
 		v, _ := p.enter(person{device: name}, httptest.NewRequest("GET", "/", nil))
 		return v
@@ -279,7 +281,7 @@ func TestPublicRelayed(t *testing.T) {
 	gets := func(v *taker, relay bool) (n int) {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 		defer cancel()
-		for n < 50 && p.wait(ctx, v, onePiece, relay) == nil {
+		for n < 50 && (!relay || p.pay(ctx, v, onePiece, true) == nil) && p.wait(ctx, v, onePiece) == nil {
 			n++
 		}
 		return n
@@ -304,13 +306,96 @@ func TestPublicRelayed(t *testing.T) {
 		t.Errorf("whoever is inside goes on: %d", n) // there is still a film's worth
 	}
 	p.mu.Lock()
-	p.relayed.gone = p.relayed.day
+	p.relayed.gone = p.relayed.most
 	p.mu.Unlock()
 	if n := gets(visit("e"), true); n != 0 {
 		t.Errorf("there was nothing left, and somebody got %d", n)
 	}
 	if n := gets(visit("f"), false); n != 50 {
 		t.Errorf("only %d came straight", n)
+	}
+}
+
+// Whoever comes through a relay when that is used up hears so at once. Only content waits.
+func TestPublicByRelay(t *testing.T) {
+	d := newDisk(t)
+	p := d.public()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { d.s.Serve(ctx, byRelay{l}, nil); close(done) }()
+	straight := d.web.URL
+	gets := func(at, path string) (code int, took time.Duration) {
+		t.Helper()
+		now := time.Now()
+		ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		r, _ := http.NewRequestWithContext(ctx, "GET", at+path, nil)
+		r.Header.Set(wire.HeaderDevice, "asha-pc")
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			return 0, time.Since(now)
+		}
+		defer resp.Body.Close()
+		if _, err := io.ReadAll(resp.Body); err != nil {
+			return 0, time.Since(now)
+		}
+		return resp.StatusCode, time.Since(now)
+	}
+	relay := "http://" + l.Addr().String()
+	const file, page, news, script = "/d/key/f/Footage/notes.txt", "/d/key", "/d/key/v1/hello", "/a/x/page.js"
+	for _, at := range []string{relay, straight} {
+		for _, what := range []string{file, page, news, script} {
+			if code, _ := gets(at, what); code != 200 {
+				t.Errorf("%s: %d", what, code)
+			}
+		}
+	}
+	gone := func() float64 {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.relayed.most - p.relayed.left(time.Now())
+	}
+	if n := gone(); n < 20e3 || n > 45e3 {
+		t.Errorf("%.0f bytes went through the relay", n) // our script, compressed, and not twice
+	}
+	if p.mu.Lock(); p.all["asha-pc"].relayed.gone == 0 {
+		t.Error("nobody has counted that for this visitor")
+	}
+	p.relayed.gone = p.relayed.most + 1e6 // that takes 17 s
+	p.mu.Unlock()
+	for what, want := range map[string]int{file: 0, script: 0, page: 503, news: 200} {
+		if code, took := gets(relay, what); code != want || want != 0 && took > 200*time.Millisecond {
+			t.Errorf("%s through the relay: %d after %v", what, code, took)
+		}
+	}
+	if code, _ := gets(straight, file); code != 200 {
+		t.Errorf("straight: %d", code)
+	}
+	stop()
+	<-done
+}
+
+// Whoever has had a lot through our relays does not begin anew after a pause.
+func TestPublicRemembers(t *testing.T) {
+	p := NewPublic()
+	r := httptest.NewRequest("GET", "/", nil)
+	for name, n := range map[string]int{"a lot": 400e6, "a little": 1000, "nothing": 0} {
+		v, leave := p.enter(person{device: name}, r)
+		if n > 0 {
+			p.pay(t.Context(), v, n, true)
+		}
+		v.last = time.Now().Add(-2 * still)
+		v.relayed.at = v.last
+		leave()
+	}
+	_, leave := p.enter(person{device: "somebody else"}, r)
+	leave()
+	if p.all["a lot"] == nil || p.all["a little"] != nil || p.all["nothing"] != nil {
+		t.Errorf("%v", p.all)
 	}
 }
 
