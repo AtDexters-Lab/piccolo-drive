@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"path"
 	"slices"
 	"time"
 
@@ -107,11 +108,26 @@ func (s *Server) lend(ctx context.Context, to string, room int64) (f film, ok bo
 	})
 	for _, f := range all[:min(len(all), 20)] { // mostly the first one still needs it
 		s.gate.step(wire.Spare)
-		if now, ok := s.filmAt(f.at); ok && now.Ver == f.Ver && s.needs(now) && ctx.Err() == nil && p.lendTo(to, f.Ver) {
+		if ctx.Err() != nil {
+			break
+		}
+		if now, ok := s.filmAt(f.at); !ok || now.Ver != f.Ver || !s.needs(now) {
+			p.skip(f)
+		} else if p.lendTo(to, f.Ver) {
 			return now, true
 		}
 	}
 	return f, false
+}
+
+// skip forgets that a film needs a small copy, so that others get their turn when somebody
+// asks again. If it does need one, it is back as soon as something changes in its folder,
+// or tomorrow.
+func (p *pairs) skip(f film) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	dir := path.Dir(f.at)
+	p.lacking[dir] = slices.DeleteFunc(p.lacking[dir], func(x film) bool { return x.Ver == f.Ver })
 }
 
 // lent is for a computer that is at work on a film. ok is false if that needs no small
@@ -173,7 +189,7 @@ func (s *Server) needs(f film) bool {
 		if c.shows(f) {
 			return false
 		}
-		old = old || c.nearly(f)
+		old = old || s.nearly(c, f)
 	}
 	return !full && (old || len(all) == 0) // otherwise its place is taken
 }

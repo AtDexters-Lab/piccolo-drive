@@ -171,26 +171,34 @@ func TestLendInPassing(t *testing.T) {
 	if got := d.wants("a", 99); got != "" {
 		t.Errorf("it has looked at more than 20 for %s", got)
 	}
-	if err := os.Remove(proxy(5)); err != nil {
-		t.Fatal(err)
-	}
 	gone, stop := context.WithCancel(context.Background())
 	stop()
 	if f, ok := d.s.lend(gone, "a", 99); ok {
 		t.Errorf("%s for a computer that does not wait any more", f.at)
 	}
 	d.playing(func() {
-		if got := d.wants("a", 99); got != "/W/05.mp4" {
+		if got := d.wants("a", 99); got != "/W/04.mp4" { // the next time those 20 are not in the way any more
 			t.Errorf("a gets %q", got)
 		}
 	})
+	d.long()
 
-	// Those that turned out to need none are not in the way of the others.
+	// Tomorrow they are back.
 	for i := 5; i < 25; i++ {
-		os.Remove(proxy(i))
-		d.must("", "POST", fmt.Sprintf("/v1/film?none=%d-%d&why=unknown", i+1, then), nil, nil, wire.HeaderDevice, "a")
+		if err := os.Remove(proxy(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.walk()
+	if got := d.wants("a", 99); got != "/W/24.mp4" {
+		t.Errorf("the next day a gets %q", got)
 	}
 	d.long()
+
+	// Those that turned out to need none are not in the way of the others either.
+	for i := 5; i < 25; i++ {
+		d.must("", "POST", fmt.Sprintf("/v1/film?none=%d-%d&why=unknown", i+1, then), nil, nil, wire.HeaderDevice, "a")
+	}
 	if got := d.wants("a", 99); got != "/W/04.mp4" {
 		t.Errorf("after them, a gets %q", got)
 	}

@@ -90,6 +90,7 @@ type shown struct {
 	id     films.ID
 	upload string // that has brought the film, if one has
 	ours   bool
+	long   time.Duration // or 0 if that is not known
 }
 
 // taken is why a film is to have no small copy: somebody has taken it away. Our app says
@@ -250,6 +251,7 @@ func (s *Server) copyAt(at string) (c smallCopy, ok bool) {
 			return c, true // it is another one by now
 		}
 		is.id, is.upload, is.ours = films.Shown(f, fi.Size())
+		is.long = films.Length(f, fi.Size())
 		p.mu.Lock()
 		p.marks[c.ver] = is
 		p.mu.Unlock()
@@ -369,9 +371,22 @@ func (c smallCopy) serves(f film) bool { return !c.ours || c.names(f) }
 
 // nearly reports whether it is one of this film before a program has changed parts of it.
 // Those of older versions of our app, and those of films that the owner has put there, do
-// not say which film they were made of. Then nobody knows, unless another film in the
-// folder is as it says.
-func (c smallCopy) nearly(f film) bool { return c.ours && (c.upload == "" || c.names(f)) }
+// not say which film they were made of. Then it is one, as far as we know, if both are
+// equally long, unless another film in the folder is as it says.
+func (s *Server) nearly(c smallCopy, f film) bool {
+	if !c.ours || c.upload != "" {
+		return c.ours && c.names(f)
+	} else if c.long == 0 {
+		return true
+	}
+	x, err := s.root.OpenFile(f.at, toRead, 0)
+	if err != nil {
+		return true
+	}
+	defer x.Close()
+	long := films.Length(x, f.Size)
+	return long == 0 || (long-c.long).Abs() < time.Second
+}
 
 func (c smallCopy) isAway() bool { return c.ours && strings.HasSuffix(films.Stem(c.at), away) }
 
@@ -631,7 +646,7 @@ func (p *pairing) pair(dir string) (folders []string) {
 		for _, f := range named[k] {
 			there[k] = true
 			switch {
-			case !c.shows(f) && (other != "" || !c.nearly(f)):
+			case !c.shows(f) && (other != "" || !s.nearly(c, f)):
 			case s.mixedUp(c, f):
 				mixed = append(mixed, f)
 			default:
@@ -792,7 +807,7 @@ func (s *Server) outdated(c smallCopy, but, other string) bool {
 	x, ok := s.filmAt(other)
 	isOther := ok && c.id.Same(x.id())
 	all := s.filmsIn(dir, c.at)
-	if len(all) == 0 || slices.ContainsFunc(all, func(f film) bool { return f.at != but && (c.shows(f) || !isOther && c.nearly(f)) }) {
+	if len(all) == 0 || slices.ContainsFunc(all, func(f film) bool { return f.at != but && (c.shows(f) || !isOther && s.nearly(c, f)) }) {
 		return false
 	}
 	if slices.ContainsFunc(s.arrivals.in(dir), func(a *arrival) bool { return films.Alike(c.at, a.place()) }) {
