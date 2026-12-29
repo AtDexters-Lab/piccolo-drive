@@ -201,10 +201,15 @@ func TestPublicBehind(t *testing.T) {
 	if why := d.lets(); why != "" {
 		t.Errorf("that is no work, and it is %s", why)
 	}
-	uses(20_000)
+	uses(20_000) // as when it signs something for our server
 	time.Sleep(100 * time.Millisecond)
-	if why := d.lets(); why != whyBusy {
-		t.Errorf("%q", why)
+	if why := d.lets(); why != "" {
+		t.Errorf("nobody works there, and it is %s", why)
+	}
+	for end := time.Now().Add(3 * time.Second); d.lets() != whyBusy; time.Sleep(45 * time.Millisecond) {
+		if uses(20_000); time.Now().After(end) {
+			t.Fatal("it is at work all the time, and people still come in")
+		}
 	}
 	d.write("film.mov", strings.Repeat("x", 200_000))
 	p.slow = 1e6

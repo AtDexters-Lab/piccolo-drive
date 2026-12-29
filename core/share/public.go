@@ -27,7 +27,11 @@ type Public struct {
 	going bool      // somebody is letting the queue through
 	turn  int64     // of the last one that went out
 	next  time.Time // when the line has room for another one
-	until time.Time // so long the program that goes first is at work
+
+	// The program that goes first was at work when we looked. So long after it everybody
+	// gets less, and after more than two times nobody new comes in.
+	seen        [3]time.Time
+	until, shut time.Time
 
 	relayed bucket // for everybody together
 }
@@ -83,6 +87,11 @@ func (p *Public) Behind(ctx context.Context, file string) error {
 			if err == nil && (is-was).Seconds() > p.works*now.Sub(at).Seconds() {
 				p.mu.Lock()
 				p.until = now.Add(p.rest)
+				// Every 5 minutes it signs something for our server, which takes the TV box a second. Nobody works then.
+				p.seen = [3]time.Time{p.seen[1], p.seen[2], now}
+				if now.Sub(p.seen[0]) < p.rest {
+					p.shut = p.until
+				}
 				p.mu.Unlock()
 			}
 			was, at = is, now
@@ -170,7 +179,7 @@ func (p *Public) why() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now, n := time.Now(), 0
-	if now.Before(p.until) {
+	if now.Before(p.shut) {
 		return whyBusy
 	}
 	for _, v := range p.all {
