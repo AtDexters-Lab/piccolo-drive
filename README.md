@@ -260,6 +260,18 @@ small files are sent first. "Make proxies of films" in the app's menu switches i
 - A film stays on this computer until its proxy is made, also after it was sent, unless there is
   no room for it. So nothing is read over the line for this, and it goes on after a restart. While
   the box cannot be reached, it waits.
+- The box keeps films and proxies together (`core/share/pairs.go`). When somebody moves a film or
+  gives it another name, its proxy follows within seconds. One of ours that shows an older version
+  goes to `.piccolo/older`. The box looks where something has changed, and once a day everywhere.
+  It never touches the owner's files, nor proxies of others. When somebody deletes a proxy, the
+  film gets no other.
+- Films that came without one, from phones, from browsers or from the owner, get theirs from any
+  Windows computer in the same network as the disk (`core/share/lend.go`, `core/small/lent.go`).
+  When that has nothing left to do for its own films, it fetches another one, the newest first,
+  and makes the proxy. It does so only on mains power, never takes more than half of its free
+  room, and the box lets it read only while nobody else uses the disk. A film from a phone or a
+  browser waits for an hour first. Fetching 300 GB at 30 Mbit/s takes 22 hours. None are made
+  while less than 50 GB of the disk are free, or less than a tenth of a disk below 500 GB.
 - `ffmpeg.exe` does the work, a program of its own. `tools/ffmpeg.sh` builds it from the sources of
   FFmpeg and x264, with only the parts it needs. GitHub builds it again whenever it changes and
   checks that it is the same, byte for byte. It gets the open file and not its name: otherwise
@@ -419,17 +431,14 @@ all of it first, which is no use for a film of 16 GB.
 
 ## Known limits
 
-- **Proxies** are made of films that programs on Windows save on a disk from now on. Films that
-  are there already get none, nor do those that somebody adds in a browser.
+- **Proxies** of films that no program on Windows has saved need a Windows computer in the same
+  network as the disk, with our app and mains power. Without one, those films have none.
 - A proxy does not help with a film that the editing program cannot read itself. The free Resolve
   for Windows reads H.264 only with 8 bits.
-- When a film is moved or renamed, its proxy stays where it was. It gets a new one if it is still
-  on this computer.
-- After a power cut at a computer, a film that was on its way to the box can be left without a
-  proxy. The app names it.
-- Somebody else gives films other names while they wait here for their proxies, and one of them
-  gets the name that another one had until then: A002 becomes A003, and then A001 becomes A002.
-  Then one is left without a proxy, and the app does not name it.
+- When a film that the owner has put on the disk directly is moved, its proxy does not follow, nor
+  does one that was made before version 0.6. The film gets a new one.
+- Whether a film in MXF, MTS, AVI or MKV needs a proxy at all is only known once all of it was
+  fetched. The same goes for films that nobody can read. Each is fetched once for that.
 - Microsoft Defender reads programs on a disk nearly completely before they start, and also web
   pages, XML and the like. Two of them at once over a slow line hold up all other programs until
   they are here. Other virus scanners have not been tried.
