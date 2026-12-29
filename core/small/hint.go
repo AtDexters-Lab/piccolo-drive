@@ -2,10 +2,11 @@ package small
 
 import (
 	"path"
-	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 )
 
 // Hint notices when an editing program lets somebody wait for films although it has
@@ -74,9 +75,9 @@ type Use struct {
 // runs from the others. It returns nil for anything but films and small copies.
 func (h *Hint) Open(id int, p string, size int64) *Use {
 	u := &Use{h: h, film: p, size: size}
-	if !wanted(p) {
+	if !films.Wanted(p) {
 		dir := path.Dir(p)
-		if !strings.EqualFold(path.Base(dir), Folder) || !slices.Contains(kinds, strings.ToLower(path.Ext(p))) {
+		if !strings.EqualFold(path.Base(dir), films.Folder) || !films.Kind(p) {
 			return nil
 		}
 		u.film, u.small = path.Join(path.Dir(dir), path.Base(p)), true
@@ -92,7 +93,7 @@ func (h *Hint) Open(id int, p string, size int64) *Use {
 	}
 	u.by.open++
 	if u.small {
-		u.by.has[strings.ToLower(stem(u.film))] = true
+		u.by.has[strings.ToLower(films.Stem(u.film))] = true
 	}
 	return u
 }
@@ -121,7 +122,7 @@ func (u *Use) Read(began time.Time, off int64) {
 	if by.uses || by.told {
 		return
 	}
-	film := strings.ToLower(stem(u.film))
+	film := strings.ToLower(films.Stem(u.film))
 	if !by.has[film] || began.Sub(by.looks[film]) < rest {
 		by.looks[film] = now
 		return

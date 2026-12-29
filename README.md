@@ -42,6 +42,7 @@ Finder, Files on a phone), the icon, the installer, and what an app may do in th
 | `core/direct` | the straight line to the box, past the relays: the box's end, and an app's |
 | `core/share` | the disk's side: listing, reading, saving, versions |
 | `core/share/page` | what a browser gets: the disk as a file explorer, and its end of the straight line |
+| `core/films` | which files are films, and which film a small copy ("proxy") shows |
 | `core/small` | small copies of films ("proxies") for editing programs and browsers |
 | `core/remote` | the disk's way in from the internet, through [Namek](https://github.com/AtDexters-Lab/namek-server) and [our relays](https://github.com/AtDexters-Lab/nexus-proxy), and its certificate |
 | `cmd/piccolo-share`, `box/` | the program on the box, next to the disk, and how it starts |

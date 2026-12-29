@@ -11,47 +11,15 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 	"github.com/AtDexters-Lab/piccolo-drive/core/link"
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 )
-
-// Folder is where editing programs look for the small copies of the films that
-// are beside it.
-const Folder = "Proxy"
-
-var (
-	kinds = []string{".mov", ".mp4", ".m4v", ".mxf", ".mts", ".m2ts", ".avi", ".mkv"}
-
-	// raw are kinds of film that only the programs of their makers can read.
-	raw = []string{".braw", ".r3d", ".crm", ".ari", ".arx", ".nev"}
-
-	// theirs are the folders where cameras and editing programs keep small
-	// copies and other things that they have made of films.
-	theirs = []string{"proxy", "proxies", "proxymedia", "cacheclip", "optimizedmedia", ".gallery", "media cache", "media cache files",
-		"adobe premiere pro video previews", "adobe premiere pro audio previews", "render files", "transcoded media"}
-)
-
-// wanted reports whether a file has the name of a film that needs a small copy.
-func wanted(p string) bool {
-	l := strings.ToLower(p)
-	if e := path.Ext(l); !slices.Contains(kinds, e) && !slices.Contains(raw, e) {
-		return false
-	}
-	name := path.Base(l)
-	if wire.InBin(p) || strings.HasPrefix(name, ".") || strings.HasSuffix(stem(name), "_proxy") || strings.Contains(l, "/m4root/sub/") {
-		return false
-	}
-	return !slices.ContainsFunc(strings.Split(path.Dir(l), "/"), func(s string) bool { return slices.Contains(theirs, s) })
-}
-
-func stem(name string) string { return strings.TrimSuffix(name, path.Ext(name)) }
 
 // quiet is how long programs must leave a film alone, and all of the disk, before
 // we look at it: somebody who copies a folder may bring small copies for it, too.
@@ -231,14 +199,14 @@ func (q *Queue) follow(from, to string) {
 			continue
 		}
 		x.lost = false
-		if x.path = to + rest; !wanted(x.path) {
+		if x.path = to + rest; !films.Wanted(x.path) {
 			x.state = drops
 		} else if x.state == ready && rest == "" {
 			x.state = waits // its small copy is still where it was
 		}
 		marks = append(marks, x.path) // it may have moved on before the engine heard that it has to stay
 	}
-	if !known && wanted(to) {
+	if !known && films.Wanted(to) {
 		if !slices.ContainsFunc(q.films, func(x *film) bool { return x.state == waits }) {
 			q.films = slices.DeleteFunc(q.films, func(x *film) bool { return x.state == ready })
 		}
@@ -407,8 +375,8 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 		return at, waits, err
 	}
 	defer f.Close()
-	if e := strings.ToLower(path.Ext(at)); slices.Contains(raw, e) {
-		return at, cannot, fmt.Errorf("%w: %s", ErrUnknown, e)
+	if films.Raw(at) {
+		return at, cannot, fmt.Errorf("%w: %s", ErrUnknown, strings.ToLower(path.Ext(at)))
 	}
 	what, err := Look(ctx, q.tool, f)
 	if errors.Is(err, ErrUnknown) {
@@ -440,7 +408,7 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 	q.news()
 	last, there := 0, time.Now()
 	defer os.Remove(q.made())
-	err = Make(ctx, q.tool, what, f, q.made(), mark(i.Entry), func(part float64) {
+	err = Make(ctx, q.tool, what, f, q.made(), films.Of(i.Entry).Mark(), func(part float64) {
 		n := int(part * 100)
 		if n == last {
 			return
@@ -513,48 +481,32 @@ func (q *Queue) put(ctx context.Context, x *film, was link.Info) (at string, err
 	if err != nil {
 		return "", err
 	}
-	if !same(is.Entry, was.Entry) {
+	if !films.Of(is.Entry).Same(films.Of(was.Entry)) {
 		return is.Path, errChanged
 	}
 	old, enough, err := q.has(ctx, is)
 	if enough || err != nil {
 		return is.Path, err
 	}
-	dir := path.Join(path.Dir(is.Path), Folder)
+	dir := path.Join(path.Dir(is.Path), films.Folder)
 	if old != nil {
 		p := path.Join(dir, old.Name)
-		if now, err := q.d.Stat(ctx, p); err != nil || !same(now.Entry, *old) {
+		if now, err := q.d.Stat(ctx, p); err != nil || !films.Of(now.Entry).Same(films.Of(*old)) {
 			return is.Path, errChanged
 		}
 		if err := q.d.Remove(ctx, p, wire.Background); err != nil && !link.Is(err, wire.NotFound) {
 			return is.Path, err
 		}
 	}
-	return is.Path, q.d.Save(ctx, path.Join(dir, stem(is.Name)+".mov"), q.made())
+	return is.Path, q.d.Save(ctx, path.Join(dir, films.Stem(is.Name)+".mov"), q.made())
 }
-
-// same reports whether two entries are the same version of a file. Some disks round
-// its time, by up to two seconds.
-func same(a, b wire.Entry) bool {
-	return a.Size == b.Size && (time.Duration(a.MTime-b.MTime)*time.Millisecond).Abs() <= 2*time.Second
-}
-
-// mark is what we write into a small copy, so that it can be told which version
-// of a film it shows, also by our app on other computers.
-func mark(e wire.Entry) string {
-	return fmt.Sprintf("Small copy by Piccolo Drive of a film with %d bytes from %d", e.Size, e.MTime)
-}
-
-var marked = regexp.MustCompile(`Small copy by Piccolo Drive of a film with (\d+) bytes from (-?\d+)`)
 
 // has looks for a small copy that a film has already. It is enough if it shows
 // this version, or if we have not made it. old is one of ours that shows an
 // older version.
 func (q *Queue) has(ctx context.Context, i link.Info) (old *wire.Entry, enough bool, err error) {
-	alike := func(e wire.Entry) bool {
-		return !e.Dir && strings.EqualFold(stem(e.Name), stem(i.Name)) && slices.Contains(kinds, strings.ToLower(path.Ext(e.Name)))
-	}
-	dir := path.Join(path.Dir(i.Path), Folder)
+	alike := func(e wire.Entry) bool { return !e.Dir && films.Alike(e.Name, i.Name) }
+	dir := path.Join(path.Dir(i.Path), films.Folder)
 	all, err := q.d.ReadDir(ctx, dir)
 	if link.Is(err, wire.NotFound) {
 		return nil, false, nil
@@ -568,8 +520,8 @@ func (q *Queue) has(ctx context.Context, i link.Info) (old *wire.Entry, enough b
 		if e.Arriving {
 			return nil, false, errArrives
 		}
-		shows, err := q.read(ctx, path.Join(dir, e.Name))
-		if err != nil || shows == nil || same(*shows, i.Entry) {
+		shows, ours, err := q.read(ctx, path.Join(dir, e.Name))
+		if err != nil || !ours || shows.Same(films.Of(i.Entry)) {
 			return nil, err == nil, err
 		}
 		others, err := q.d.ReadDir(ctx, path.Dir(i.Path))
@@ -577,7 +529,7 @@ func (q *Queue) has(ctx context.Context, i link.Info) (old *wire.Entry, enough b
 			return nil, false, err
 		}
 		for _, o := range others {
-			if alike(o) && !strings.EqualFold(o.Name, i.Name) && same(*shows, o) {
+			if alike(o) && !strings.EqualFold(o.Name, i.Name) && shows.Same(films.Of(o)) {
 				return nil, false, errOther
 			}
 		}
@@ -586,27 +538,20 @@ func (q *Queue) has(ctx context.Context, i link.Info) (old *wire.Entry, enough b
 	return old, false, nil
 }
 
-// read returns the version of the film that a small copy shows, or nil if we have
-// not made it.
-func (q *Queue) read(ctx context.Context, p string) (*wire.Entry, error) {
+// read returns the film that a small copy shows. ours is false if we have not made it.
+func (q *Queue) read(ctx context.Context, p string) (shows films.ID, ours bool, err error) {
 	h, err := q.d.Open(ctx, p, false, wire.Background)
 	if err != nil {
-		return nil, err
+		return shows, false, err
 	}
 	defer h.Close()
 	i, err := h.Info(ctx)
 	if err != nil {
-		return nil, err
+		return shows, false, err
 	}
 	r := &reads{ctx: ctx, h: h}
-	m := marked.FindSubmatch(part(r, i.Size, "moov", "udta", "\xa9cmt"))
-	if m == nil || r.err != nil {
-		return nil, r.err
-	}
-	e := new(wire.Entry)
-	e.Size, _ = strconv.ParseInt(string(m[1]), 10, 64)
-	e.MTime, _ = strconv.ParseInt(string(m[2]), 10, 64)
-	return e, nil
+	shows, ours = films.Shown(r, i.Size)
+	return shows, ours, r.err
 }
 
 // reads is an open file of the disk as an io.ReaderAt.

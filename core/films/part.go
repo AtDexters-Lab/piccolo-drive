@@ -1,16 +1,20 @@
-package small
+package films
 
 import (
 	"encoding/binary"
 	"io"
 )
 
-// part returns a part of a QuickTime or MP4 file, or nothing. Such a file
+// mostParts is how many parts of a file are looked at. Real films have a few dozen on
+// the way to what we want, and the box reads files that anybody can have put there.
+const mostParts = 500
+
+// Part returns a part of a QuickTime or MP4 file, or nothing. Such a file
 // consists of parts with a length and a name, and some of them of parts again.
 // names say the way to the one that is wanted.
-func part(f io.ReaderAt, size int64, names ...string) []byte {
+func Part(f io.ReaderAt, size int64, names ...string) []byte {
 	from, to := int64(0), size
-	for n := 0; from < to && n < 10000; n++ {
+	for n := 0; from < to && n < mostParts; n++ {
 		var h [16]byte
 		if k, _ := f.ReadAt(h[:min(16, to-from)], from); k < 8 {
 			return nil

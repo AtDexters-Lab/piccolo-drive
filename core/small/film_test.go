@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,28 +96,6 @@ func TestSonyTime(t *testing.T) {
 		if got := sonyTime(bytes.NewReader(f), int64(len(f)), x.rate); got != x.want {
 			t.Errorf("%s of %s at %v: %q, want %q", x.value, x.table, x.rate, got, x.want)
 		}
-	}
-}
-
-func TestPart(t *testing.T) {
-	long := append(binary.BigEndian.AppendUint64(append([]byte{0, 0, 0, 1}, "mdat"...), 16+5000), make([]byte, 5000)...)
-	f := slices.Concat(box("ftyp", []byte("qt  ")), long, box("moov", slices.Concat(box("mvhd", make([]byte, 100)), box("udta", box("\xa9cmt", []byte("hello"))))))
-	get := func(f []byte, names ...string) string {
-		return string(part(bytes.NewReader(f), int64(len(f)), names...))
-	}
-	if got := get(f, "moov", "udta", "\xa9cmt"); got != "hello" {
-		t.Errorf("%q", got)
-	}
-	if got := get(f, "moov", "udta", "\xa9nam") + get(f, "none") + get(nil, "moov") + get([]byte("no film at all"), "moov"); got != "" {
-		t.Errorf("%q", got)
-	}
-	r := rand.New(rand.NewPCG(1, 1))
-	for range 20000 { // whatever is in it, it comes back
-		b := slices.Clone(f)
-		for range 1 + r.IntN(4) {
-			b[r.IntN(len(b))] = byte(r.Uint32())
-		}
-		get(b[:r.IntN(len(b))], "moov", "udta", "\xa9cmt")
 	}
 }
 

@@ -1,7 +1,6 @@
 // Package small makes small copies of films. Editing programs and browsers use
 // them in place of originals that are too big for the line. Editors call them
-// proxies, and expect them in a folder "Proxy" beside the originals, under the
-// same name.
+// proxies, see package films.
 package small
 
 import (
@@ -17,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 )
 
 // Film is what has to be known of a film before its small copy is made.
@@ -137,7 +138,7 @@ var (
 // own at the end of a film. DaVinci Resolve reads it, and takes a small copy
 // only if that has the same one.
 func sonyTime(f io.ReaderAt, size int64, rate float64) string {
-	note := part(f, size, "meta")
+	note := films.Part(f, size, "meta")
 	if m := sonyStart.FindSubmatch(note); m != nil {
 		return sonyCode(string(m[1]), sonyTwice.Match(note), rate)
 	}

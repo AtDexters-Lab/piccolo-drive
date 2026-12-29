@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"net/http/httptest"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 	"github.com/AtDexters-Lab/piccolo-drive/core/link"
 	"github.com/AtDexters-Lab/piccolo-drive/core/share"
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
@@ -719,6 +719,7 @@ func TestTheirs(t *testing.T) {
 	s := b.sit("Raj", t.TempDir())
 	s.mkdir("/Proxy")
 	s.save("/Proxy/A.mp4", shot(play{Of: "their own"}, mb))
+	b.want("Proxy/A.mp4", "their own")
 	s.save("/A.mov", shot(play{Of: "A"}, mb))
 	s.rest(1)
 	// Two films with the same name cannot both have one.
@@ -781,17 +782,8 @@ func TestStays(t *testing.T) {
 	}
 }
 
-// Some disks round the time of a file, by up to two seconds.
-func TestSame(t *testing.T) {
-	a := wire.Entry{Size: 5, MTime: 1_760_000_000_123}
-	for ms, is := range map[int64]bool{0: true, -3: true, 7: true, -1999: true, 1877: true, 2001: false, -60_000: false} {
-		if b := (wire.Entry{Size: 5, MTime: a.MTime + ms}); same(a, b) != is || same(b, a) != is {
-			t.Errorf("%d ms later: %v", ms, !is)
-		}
-	}
-	if same(a, wire.Entry{Size: 6, MTime: a.MTime}) {
-		t.Error("another size")
-	}
+// The small copy says which version of the film it shows, to the millisecond.
+func TestMark(t *testing.T) {
 	b := newBench(t)
 	s := b.sit("Raj", t.TempDir())
 	s.save("/A.mov", shot(play{Of: "A"}, mb))
@@ -800,29 +792,16 @@ func TestSame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e, err := s.q.read(context.Background(), "/Proxy/A.mov"); err != nil || e == nil || !same(*e, i.Entry) {
-		t.Errorf("the small copy shows %+v, %v, and the film is %+v", e, err, i.Entry)
+	if shows, ours, err := s.q.read(context.Background(), "/Proxy/A.mov"); err != nil || !ours || shows != films.Of(i.Entry) {
+		t.Errorf("the small copy shows %+v, %v, %v, and the film is %+v", shows, ours, err, i.Entry)
 	}
 }
 
-func TestWanted(t *testing.T) {
-	for p, is := range map[string]bool{
-		"/A.mov": true, "/Films/C0001.MP4": true, "/x/A001.braw": true, "/x/clip.MXF": true, "/A.txt": false, "/mov": false,
-		"/Films/Proxy/A.mov": false, "/Films/proxy/x/A.mov": false, "/Films/A_Proxy.mov": false, "/CacheClip/1.mov": false,
-		"/PRIVATE/M4ROOT/SUB/C0001S03.MP4": false, "/PRIVATE/M4ROOT/CLIP/C0001.MP4": true, "/._A.mov": false,
-		"/" + wire.Bin[1:] + "/A.mov": false, "/Adobe Premiere Pro Video Previews/x.PRV/Rendered.mov": false,
-	} {
-		if wanted(p) != is {
-			t.Errorf("%s: %v", p, !is)
-		}
-	}
+func TestBelow(t *testing.T) {
 	if r, ok := below("/films/A.mov", "/Films"); !ok || r != "/A.mov" {
 		t.Errorf("below: %q, %v", r, ok)
 	}
 	if _, ok := below("/Films 2/A.mov", "/Films"); ok {
 		t.Error("another folder")
-	}
-	if path.Join("/", Folder, stem("A.b.mov")+".mov") != "/Proxy/A.b.mov" {
-		t.Error("the name of a small copy")
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 )
 
 // editor is an editing program.
@@ -196,7 +198,7 @@ func TestHint(t *testing.T) {
 		}
 	}
 	for p, small := range map[string]bool{"/Disk/A.BRAW": false, "/Disk/proxy/A.MP4": true} {
-		if l := h.Open(1, p, gb); l == nil || l.small != small || stem(l.film) != "/Disk/A" {
+		if l := h.Open(1, p, gb); l == nil || l.small != small || films.Stem(l.film) != "/Disk/A" {
 			t.Errorf("%s: %+v", p, l)
 		}
 	}
