@@ -135,6 +135,13 @@ func (t *Tree) setLive(v bool) {
 	}
 }
 
+// learn notes what can be new after the box has started again, perhaps with a newer program.
+func (t *Tree) learn(n wire.Hello) {
+	t.mu.Lock()
+	t.hello.Lookup, t.hello.Pairs = n.Lookup, n.Pairs
+	t.mu.Unlock()
+}
+
 func (t *Tree) listen(ctx context.Context) {
 	const least = 500 * time.Millisecond
 	pause := least
@@ -142,7 +149,9 @@ func (t *Tree) listen(ctx context.Context) {
 		h, c, err := t.Hello(), wire.Changes{}, error(nil)
 		if !t.Live() {
 			// The box answers what we ask next only when something has changed.
-			if _, err = t.r.Hello(ctx); err == nil {
+			var n wire.Hello
+			if n, err = t.r.Hello(ctx); err == nil {
+				t.learn(n)
 				t.setLive(true)
 				t.mu.Lock()
 				for _, f := range t.dirs {
@@ -195,9 +204,7 @@ func (t *Tree) listen(ctx context.Context) {
 		t.setLive(true)
 		if c.Reset { // perhaps the box has learned something new
 			if n, err := t.r.Hello(ctx); err == nil {
-				t.mu.Lock()
-				t.hello.Lookup = n.Lookup
-				t.mu.Unlock()
+				t.learn(n)
 			}
 		}
 	}

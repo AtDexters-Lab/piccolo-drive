@@ -99,6 +99,7 @@ type bench struct {
 	tool  string                                                   // our program, on computers that sit down after this was set
 	power func() bool                                              // of the same
 	first func(w http.ResponseWriter, r *http.Request) (done bool) // sees every question to the box, and can answer it
+	says  atomic.Bool                                              // the box says that it looks after small copies, unlike an older one
 
 	mu      sync.Mutex
 	deletes []string // what our app has asked the box to delete
@@ -111,6 +112,7 @@ func newBench(t *testing.T) *bench { return benchWith(t, true, true) }
 // does not, and says so to our app, or does not.
 func benchWith(t *testing.T, does, says bool) *bench {
 	b := &bench{t: t, dir: t.TempDir(), tool: os.Args[0]}
+	b.says.Store(says)
 	t.Setenv("ACT_AS_FFMPEG", b.dir+".made")
 	if was := share.Pace; !does {
 		share.Pace.Quiet, share.Pace.Most, share.Pace.First = time.Hour, time.Hour, time.Hour
@@ -133,7 +135,7 @@ func benchWith(t *testing.T, does, says bool) *bench {
 		if r.Header.Get(wire.HeaderClass) == fmt.Sprint(wire.Spare) {
 			w = &partly{w, b, r.URL.Query().Get("p") + " " + strings.TrimPrefix(r.Header.Get("Range"), "bytes=")}
 		}
-		if says || r.URL.Path != "/v1/hello" {
+		if b.says.Load() || r.URL.Path != "/v1/hello" {
 			h.ServeHTTP(w, r)
 			return
 		}

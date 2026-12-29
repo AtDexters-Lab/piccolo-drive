@@ -714,6 +714,11 @@ func TestHelpOldBox(t *testing.T) {
 	if n := asked.Load(); n > 0 {
 		t.Errorf("asked %d times", n)
 	}
+	b.says.Store(true) // the box gets a newer program, and starts again
+	b.line.Break(true)
+	until(t, "the app has noticed", func() bool { return !s.d.T.Live() })
+	b.line.Break(false)
+	b.want("Proxy/A.mov", "small A")
 }
 
 // There was no room for the small copy of a film that was saved here. When it gets one
