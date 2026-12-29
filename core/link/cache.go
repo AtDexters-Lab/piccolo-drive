@@ -88,6 +88,7 @@ type Cache struct {
 	used     int64
 	locals   map[string]*local
 	stays    map[string]stays // by folded path; see Disk.Stay
+	spares   []*Spare
 	wants    map[blockID]*want
 	queue    [4][]*want // by class, and late
 	flying   int

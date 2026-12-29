@@ -777,6 +777,16 @@ func TestStayWhenSentFirst(t *testing.T) {
 	}
 }
 
+// emptied waits until everything that our app has thrown away is deleted.
+func emptied(t *testing.T, d *Disk) {
+	t.Helper()
+	until(t, "it is deleted", func() bool {
+		d.C.mu.Lock()
+		defer d.C.mu.Unlock()
+		return d.C.leaving == 0
+	})
+}
+
 // Of a film that is saved again and again, only the last version stays. What need
 // not stay makes way when there is no room, and nothing else does.
 func TestRoom(t *testing.T) {
@@ -807,9 +817,10 @@ func TestRoom(t *testing.T) {
 	if n := d.C.Size(); n > 30<<20 {
 		t.Errorf("%d MB are here", n>>20)
 	}
+	emptied(t, d)
 	// 5 GB have to be left for everything else, or a third of what there is.
 	atomic.StoreInt64(&free, 45<<20)
-	if !d.Room(20 << 20) {
+	if !d.Room(22 << 20) {
 		t.Error("nothing has made way")
 	}
 	if here(t, d, "/a.mov") == nil || here(t, d, "/b.mov") != nil {
@@ -824,5 +835,119 @@ func TestRoom(t *testing.T) {
 	d.Stay("/a.mov", false)
 	if d.Room(30 << 20); here(t, d, "/a.mov") != nil {
 		t.Error("a film that need not stay any more has not made way")
+	}
+}
+
+// Nobody here has asked for a spare file. So a program may save as much as without it. It
+// makes way after what was only sent or read, and before a film that has to stay.
+func TestSpare(t *testing.T) {
+	b, home := newBox(t, 4000, 0), t.TempDir()
+	b.write("/read.mov", noise(1, 5<<20))
+	used := func() (n int64) {
+		filepath.WalkDir(home, func(_ string, e fs.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				if fi, err := e.Info(); err == nil {
+					n += fi.Size()
+				}
+			}
+			return nil
+		})
+		return n
+	}
+	d, err := Connect(b.link, "Mia", "mia-pc", home, Options{Keep: 60 << 20, Run: "one", Free: func() int64 { return 150<<20 - used() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { empty(d) })
+	d.C.stay("/stays.mov", "stays")
+	save(t, d, "/sent.mov", noise(2, 5<<20))
+	sent(t, d)
+	readAll(t, d, "/read.mov")
+	f, err := os.Create(filepath.Join(home, "stays"))
+	if err == nil {
+		err = f.Truncate(5 << 20)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.C.Adopt("stays", f, 5<<20, true)
+	most := func() bool { // two thirds of it all, and no more
+		time.Sleep(400 * time.Millisecond) // it does not look more often than that
+		return d.room.could(nil, 99<<20) && !d.room.could(nil, 101<<20)
+	}
+	if !most() {
+		t.Error("a program may not save as much as it should")
+	}
+	var spares []*Spare
+	for i := range 3 {
+		f, err := os.Create(filepath.Join(home, fmt.Sprint("spare", i)))
+		if err == nil {
+			err = f.Truncate(10 << 20)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := d.C.Spare(f.Name(), 4<<20)
+		s.Grow(6 << 20)
+		go func() { <-s.Gone(); f.Close() }() // Windows does not delete it before
+		spares = append(spares, s)
+	}
+	if !most() {
+		t.Error("a program may not save as much as without spare files")
+	}
+	left := func() (all []string) {
+		es, _ := os.ReadDir(home)
+		for _, e := range es {
+			if !e.IsDir() {
+				all = append(all, e.Name())
+			}
+		}
+		if here(t, d, "/sent.mov") != nil {
+			all = append(all, "sent")
+		}
+		d.C.mu.Lock()
+		defer d.C.mu.Unlock()
+		if d.C.segLRU.Len() > 0 {
+			all = append(all, "read")
+		}
+		return all
+	}
+	want := []string{"spare0", "spare1", "spare2", "stays", "sent", "read"}
+	is := func(what string, gone ...string) {
+		t.Helper()
+		emptied(t, d)
+		want = slices.DeleteFunc(want, func(n string) bool { return slices.Contains(gone, n) })
+		if got := left(); !slices.Equal(got, want) {
+			t.Errorf("%s: here are still %q, want %q", what, got, want)
+		}
+		for i, s := range spares {
+			told := false
+			select {
+			case <-s.Gone():
+				told = true
+			default:
+			}
+			if told == slices.Contains(want, fmt.Sprint("spare", i)) {
+				t.Errorf("%s: that spare%d has gone is said to be %v", what, i, told)
+			}
+		}
+	}
+	is("at first")
+	spares[2].Drop()
+	spares[2].Drop()
+	is("one is not needed", "spare2")
+	for _, n := range []string{"sent", "read", "spare0", "spare1"} {
+		if d.C.shrink(1, false); n == "spare0" {
+			spares[0].Drop() // both at the same time
+			spares[0].Grow(1)
+		}
+		is("room for a little", n)
+	}
+	d.C.shrink(1, false)
+	is("a proxy has to wait")
+	d.C.shrink(1, true)
+	is("a program needs the room", "stays")
+	if n := d.C.Size(); n != 0 || !most() {
+		t.Errorf("%d bytes are left", n)
 	}
 }

@@ -102,8 +102,8 @@ type Not struct {
 }
 
 // Open goes on with the films that still have to stay on this computer. tool is our
-// program that makes the copies, and dir is where it does that. news is called from
-// anywhere when the status has changed.
+// program that makes the copies, and dir is where it does that, a folder for nothing else.
+// news is called from anywhere when the status has changed.
 func Open(d *link.Disk, tool, dir string, news func()) *Queue {
 	q := &Queue{d: d, tool: tool, dir: dir, news: news, more: make(chan struct{}, 1)}
 	for _, p := range d.Staying() {
@@ -112,8 +112,9 @@ func Open(d *link.Disk, tool, dir string, news func()) *Queue {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Printf("there is no place to make small copies in: %v", err)
 	}
-	os.Remove(q.made())
-	q.lent = q.begun()
+	if q.lent = begun(dir); q.lent != nil {
+		q.lent.file = d.C.Spare(filepath.Join(dir, q.lent.Data), q.lent.Have)
+	}
 	d.O.Follow(q.follow)
 	return q
 }
@@ -401,14 +402,15 @@ func (q *Queue) found(p string, i link.Info) {
 // final reports whether the box, or our engine, will not change its mind.
 func final(err error) bool {
 	var no *link.Refused
-	return errors.As(err, &no) && !link.Is(err, wire.Busy) || errors.Is(err, link.ErrNotHere) || errors.Is(err, errOther)
+	return errors.As(err, &no) && !link.Is(err, wire.Busy) || errors.Is(err, link.ErrNotHere) || errors.Is(err, errOther) || errors.Is(err, errNoFolder)
 }
 
 var (
-	errChanged = errors.New("the film has changed meanwhile")
-	errOther   = errors.New("another film has the same name")
-	errArrives = errors.New("somebody else is sending a small copy")
-	errOften   = errors.New("something has come in between each time")
+	errChanged  = errors.New("the film has changed meanwhile")
+	errOther    = errors.New("another film has the same name")
+	errNoFolder = errors.New("the folder for small copies would need the name of a file")
+	errArrives  = errors.New("somebody else is sending a small copy")
+	errOften    = errors.New("something has come in between each time")
 )
 
 // try does everything for one film. It says how the film stands then, and where it is.
@@ -549,9 +551,6 @@ func (q *Queue) room(x *film, n int64) bool {
 	if x.lent != nil {
 		return q.d.Left() >= n
 	}
-	if q.d.Left() < n {
-		q.drop()
-	}
 	return q.d.Room(n)
 }
 
@@ -599,6 +598,9 @@ func (q *Queue) has(ctx context.Context, i link.Info) (old *wire.Entry, enough b
 	dir := path.Join(path.Dir(i.Path), films.Folder)
 	all, err := q.d.ReadDir(ctx, dir)
 	if link.Is(err, wire.NotFound) {
+		if i, err := q.d.Stat(ctx, dir); err == nil && !i.Dir {
+			return nil, false, errNoFolder
+		}
 		return nil, false, nil
 	} else if err != nil {
 		return nil, false, err

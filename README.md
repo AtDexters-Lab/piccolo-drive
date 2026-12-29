@@ -262,16 +262,18 @@ small files are sent first. "Make proxies of films" in the app's menu switches i
   the box cannot be reached, it waits.
 - The box keeps films and proxies together (`core/share/pairs.go`). When somebody moves a film or
   gives it another name, its proxy follows within seconds. One of ours that shows an older version
-  goes to `.piccolo/older`. The box looks where something has changed, and once a day everywhere.
-  It never touches the owner's files, nor proxies of others. When somebody deletes a proxy, the
-  film gets no other.
+  goes to `.piccolo/older`, but if a program has only changed parts of the film, it stays until
+  there is a newer one. The box looks where something has changed, and once a day everywhere. It
+  never touches the owner's files, nor proxies of others. When somebody deletes a proxy, the film
+  gets no other.
 - Films that came without one, from phones, from browsers or from the owner, get theirs from any
   Windows computer in the same network as the disk (`core/share/lend.go`, `core/small/lent.go`).
   When that has nothing left to do for its own films, it fetches another one, the newest first,
-  and makes the proxy. It does so only on mains power, never takes more than half of its free
-  room, and the box lets it read only while nobody else uses the disk. A film from a phone or a
-  browser waits for an hour first. Fetching 300 GB at 30 Mbit/s takes 22 hours. None are made
-  while less than 50 GB of the disk are free, or less than a tenth of a disk below 500 GB.
+  and makes the proxy. It does so only on mains power, and the box lets it read only while nobody
+  else uses the disk. It takes no film that needs more than half of its free room, and it deletes
+  the film as soon as a program needs that room, or after a week without progress. A film from a
+  phone or a browser waits for an hour first. Fetching 300 GB at 30 Mbit/s takes 22 hours. None
+  are made while less than 50 GB of the disk are free, or less than a tenth of a disk below 500 GB.
 - `ffmpeg.exe` does the work, a program of its own. `tools/ffmpeg.sh` builds it from the sources of
   FFmpeg and x264, with only the parts it needs. GitHub builds it again whenever it changes and
   checks that it is the same, byte for byte. It gets the open file and not its name: otherwise

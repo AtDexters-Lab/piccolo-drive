@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -83,13 +84,32 @@ func (b *bench) parts() (all []string) {
 	return all
 }
 
-// holds says how much of a film from the box is on a computer.
-func (s *seat) holds() int64 {
-	fi, err := os.Stat(s.q.fetched())
-	if err != nil {
-		return 0
+// holds says how much of films from the box is on a computer.
+func (s *seat) holds() (n int64) {
+	for _, name := range s.fetched() {
+		if fi, err := os.Stat(name); err == nil {
+			n += fi.Size()
+		}
 	}
-	return fi.Size()
+	return n
+}
+
+// fetched are the files with them.
+func (s *seat) fetched() []string {
+	all, _ := filepath.Glob(filepath.Join(s.q.dir, "film-*.data"))
+	return all
+}
+
+// has checks that a film is there, as it is on the box.
+func (s *seat) has(film []byte) {
+	s.t.Helper()
+	all := s.fetched()
+	if len(all) != 1 {
+		s.t.Fatalf("there are %q", all)
+	}
+	if is, err := os.ReadFile(all[0]); !bytes.Equal(is, film) {
+		s.t.Errorf("this is not the film: %d bytes, %v", len(is), err)
+	}
 }
 
 // idle waits until a computer has nothing left to do, not for others either.
@@ -225,7 +245,6 @@ func TestBegun(t *testing.T) {
 		{"all of it", all, all, nil, all},
 		{"more than was noted", piece, 2*piece + 5, nil, piece},
 		{"less than was noted", 2 * piece, 2*piece - 1, nil, 0},
-		{"longer than the film", 0, 0, func(_ *testing.T, _, data string) error { return os.Truncate(data, all+9) }, 0},
 		{"no film", piece, 0, func(_ *testing.T, _, data string) error { return os.Remove(data) }, 0},
 		{"no note", piece, piece, func(_ *testing.T, note, _ string) error { return os.Remove(note) }, 0},
 		{"half a note", piece, piece, func(_ *testing.T, note, _ string) error { return os.Truncate(note, 50) }, 0},
@@ -238,6 +257,10 @@ func TestBegun(t *testing.T) {
 			then := time.Now().Add(-keeps - time.Hour)
 			return os.Chtimes(data, then, then)
 		}, 0},
+		{"and more that is of no use", piece, piece, func(_ *testing.T, note, data string) error {
+			return errors.Join(os.WriteFile(note+".new", []byte("{"), 0o600), os.WriteFile(data+".data", film, 0o600),
+				os.WriteFile(filepath.Join(filepath.Dir(note), "now.mov"), film, 0o600))
+		}, piece},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			b := helpful(t)
@@ -247,8 +270,8 @@ func TestBegun(t *testing.T) {
 				t.Fatal(err)
 			}
 			home := t.TempDir()
-			note, data := filepath.Join(home, "small", "film.json"), filepath.Join(home, "small", "film.data")
-			text, err := json.Marshal(lent{Path: "/A.mov", Film: e, Have: x.have})
+			note, data := filepath.Join(home, "small", "film.json"), filepath.Join(home, "small", "film-1.data")
+			text, err := json.Marshal(lent{Path: "/A.mov", Film: e, Data: "film-1.data", Have: x.have})
 			for _, err := range []error{err, os.MkdirAll(filepath.Dir(note), 0o700), os.WriteFile(note, text, 0o600), os.WriteFile(data, film[:x.is], 0o600)} {
 				if err != nil {
 					t.Fatal(err)
@@ -261,9 +284,7 @@ func TestBegun(t *testing.T) {
 			}
 			s := b.sit("Mia", home)
 			until(t, "all of it", func() bool { x := s.q.Status().Extra; return x.Path != "" && !x.Loads })
-			if is, err := os.ReadFile(data); !bytes.Equal(is, film) {
-				t.Errorf("this is not the film: %d bytes, %v", len(is), err)
-			}
+			s.has(film)
 			b.want("Proxy/A.mov", "small A")
 			s.idle()
 			var want []string
@@ -280,36 +301,55 @@ func TestBegun(t *testing.T) {
 	}
 }
 
-// A film can have a small copy by now, and nothing else is left to do.
+// A film can have a small copy by now, and nothing else is left to do. Or the disk cannot be
+// reached any more.
 func TestLeftOver(t *testing.T) {
-	b, home := helpful(t), t.TempDir()
-	dir := filepath.Join(home, "small")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range []string{"now.mov", "film.data"} {
-		if err := os.WriteFile(filepath.Join(dir, n), []byte("?"), 0o600); err != nil {
+	b := helpful(t)
+	for _, x := range []struct {
+		name string
+		do   func(home string)
+		left int
+	}{
+		{"nothing to do", func(home string) { b.sit("Mia", home).idle() }, 0},
+		{"no disk", func(home string) { Tidy(filepath.Join(home, "small")) }, 0},
+		{"no disk, but not for long", func(home string) {
+			os.WriteFile(filepath.Join(home, "small", "film.json"), []byte(`{"Data":"film-1.data","Have":1}`), 0o600)
+			Tidy(filepath.Join(home, "small"))
+		}, 2},
+	} {
+		home := t.TempDir()
+		dir := filepath.Join(home, "small")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	b.sit("Mia", home).idle()
-	if left, _ := os.ReadDir(dir); len(left) > 0 {
-		t.Errorf("this is left: %v", left)
+		for _, n := range []string{"now.mov", "film-1.data"} {
+			if err := os.WriteFile(filepath.Join(dir, n), []byte("?"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		x.do(home)
+		if left, _ := os.ReadDir(dir); len(left) != x.left {
+			t.Errorf("%s: this is left: %v", x.name, left)
+		}
 	}
 }
 
 // What happens while a computer fetches a film, or makes its copy.
-func TestHelpMeanwhile(t *testing.T) {
+func TestHelpWhileItFetches(t *testing.T) { meanwhile(t, true, .3) }
+func TestHelpWhileItMakes(t *testing.T)   { meanwhile(t, false, 1.2) }
+
+func meanwhile(t *testing.T, loads bool, slow float64) {
 	hurry(t)
 	const all = 4*piece - 1000 // bytes
 	type desk struct {
 		*bench
 		s, phone *seat
 		off, far atomic.Bool // the mains, and at home
-		free     atomic.Int64
+		home     string
+		size     atomic.Int64 // of its disk
 		asked    atomic.Int64 // so many questions about films has the box heard
 		bad      atomic.Int64 // and so many films it got back
-		loads    bool
+		slow     atomic.Bool  // the line
 	}
 	pause := func(d *desk) { // the computer does nothing for others
 		d.t.Helper()
@@ -321,10 +361,9 @@ func TestHelpMeanwhile(t *testing.T) {
 			d.t.Errorf("it goes on: %+v, fetched %q", x, d.parts())
 		}
 	}
-	gives := func(d *desk) { // the room back
-		d.t.Helper()
-		until(d.t, "room", func() bool { return d.s.holds() == 0 })
-		pause(d)
+	tight := func(d *desk) { // nothing more fits, but a third stays free
+		d.size.Store(used(d.home) * 3 / 2)
+		time.Sleep(400 * time.Millisecond) // the engine does not look more often than that
 	}
 	keeps := func(d *desk) {
 		d.t.Helper()
@@ -356,26 +395,24 @@ func TestHelpMeanwhile(t *testing.T) {
 				d.off.Store(false)
 				until(d.t, "work", func() bool { return d.s.q.Status().Extra.Part > 0 })
 			}
-			if d.bad.Load() > 0 {
-				d.t.Error("it has given the film back")
-			}
 		}, "/Proxy/A.mov: small A", "^(A ?)+$"},
 		{"films of its own, and no room for all", func(d *desk) {
 			d.s.save("/Own 1.mov", shot(play{Of: "1", Slow: .7}, mb))
-			d.s.save("/Own 2.mov", shot(play{Of: "2", Slow: .7}, mb))
+			d.s.save("/Own 2.mov", shot(play{Of: "2", Slow: .7, Len: 2.4}, 4*mb)) // its copy needs 3 MB
 			until(d.t, "work on them", func() bool { return d.s.q.Status().Now != "" })
-			d.free.Store(20 * mb)
+			tight(d)
 			until(d.t, "room", func() bool { return d.s.holds() == 0 })
 			if d.of("Proxy/Own 2.mov") != "" {
 				d.t.Error("too late")
 			}
 			next(d)
 			d.want("Proxy/Own 2.mov", "small 2")
-			d.free.Store(1 << 40)
+			d.size.Store(1 << 40)
 		}, "/Proxy/B.mov: small B, /Proxy/Own 1.mov: small 1, /Proxy/Own 2.mov: small 2", "^(A )?1 2 B$"},
 		{"switched off", func(d *desk) {
 			d.s.q.Set(false)
-			gives(d)
+			until(d.t, "room", func() bool { return d.s.holds() == 0 })
+			pause(d)
 			n := d.asked.Load()
 			time.Sleep(4 * ask)
 			if d.asked.Load() != n {
@@ -384,10 +421,33 @@ func TestHelpMeanwhile(t *testing.T) {
 			d.s.q.Set(true)
 			next(d) // the box believes for a while that it still has the other one
 		}, "/Proxy/B.mov: small B", "^(A )?B$"},
-		{"no room", func(d *desk) {
-			d.free.Store(20 * mb)
-			gives(d)
-			d.free.Store(1 << 40)
+		{"no room for its copy at first", func(d *desk) {
+			d.size.Store(25 * mb) // that is enough for the film
+			d.slow.Store(true)    // so the engine looks at the room meanwhile
+			until(d.t, "all of the film", func() bool { return d.s.holds() == all })
+			time.Sleep(3 * again)
+			d.size.Store(1 << 40)
+		}, "/Proxy/A.mov: small A", "^A$"},
+		{"another program fills up this computer", func(d *desk) {
+			n := len(d.parts())
+			if tight(d); loads {
+				until(d.t, "room", func() bool { return d.s.holds() == 0 })
+			} else {
+				d.want("Proxy/A.mov", "small A") // it has all that it needs
+			}
+			if len(d.parts()) > n+1 {
+				d.t.Errorf("fetched %q", d.parts())
+			}
+			d.size.Store(1 << 40)
+			next(d)
+		}, map[bool]string{false: "/Proxy/A.mov: small A, "}[loads] + "/Proxy/B.mov: small B", "^(A )?B$"},
+		{"no room for what somebody saves", func(d *desk) {
+			tight(d)
+			d.s.save("/song.wav", make([]byte, 5*mb))
+			if n := d.s.holds(); n > 0 {
+				d.t.Errorf("%d bytes are still here", n)
+			}
+			d.size.Store(1 << 40)
 			next(d)
 		}, "/Proxy/B.mov: small B", "^(A )?B$"},
 		{"moved", func(d *desk) {
@@ -397,7 +457,7 @@ func TestHelpMeanwhile(t *testing.T) {
 		}, "/In/Proxy/B.mov: small A", "^A$"},
 		{"replaced by the owner", func(d *desk) {
 			d.put("A.mov", shot(play{Of: "new"}, all))
-			if d.want("Proxy/A.mov", "small new"); d.loads && d.made() != "new" {
+			if d.want("Proxy/A.mov", "small new"); loads && d.made() != "new" {
 				d.t.Errorf("made of %q, and that was half of each", d.made())
 			}
 		}, "/Proxy/A.mov: small new", "^(A )?new$"},
@@ -420,7 +480,7 @@ func TestHelpMeanwhile(t *testing.T) {
 			d.line.Break(false)
 		}, "/Proxy/A.mov: small A", "^A$"},
 		{"far from home", func(d *desk) {
-			if d.far.Store(true); d.loads {
+			if d.far.Store(true); loads {
 				keeps(d)
 			} else {
 				d.want("Proxy/A.mov", "small A") // it has all that it needs
@@ -442,81 +502,86 @@ func TestHelpMeanwhile(t *testing.T) {
 			}
 		}, "/Proxy/A.mov: small A", "^A$"},
 	} {
-		for _, stage := range []string{"fetches", "makes"} {
-			t.Run(x.name+", while it "+stage, func(t *testing.T) {
-				d := &desk{bench: newBench(t), loads: stage == "fetches"}
-				d.free.Store(1 << 40)
-				d.power = func() bool { return !d.off.Load() }
-				reached, goOn := make(chan struct{}), make(chan struct{})
-				var once sync.Once
-				d.first = func(w http.ResponseWriter, r *http.Request) bool {
-					if r.URL.Path == "/v1/film" {
-						d.asked.Add(1)
-						if r.URL.Query().Has("bad") {
-							d.bad.Add(1)
-						}
+		t.Run(x.name, func(t *testing.T) {
+			d := &desk{bench: newBench(t)}
+			d.size.Store(1 << 40)
+			d.home = t.TempDir()
+			d.power = func() bool { return !d.off.Load() }
+			reached, goOn := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			d.first = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path == "/v1/film" {
+					d.asked.Add(1)
+					if r.URL.Query().Has("bad") {
+						d.bad.Add(1)
 					}
-					if r.Header.Get(wire.HeaderClass) != fmt.Sprint(wire.Spare) {
-						return false
-					}
-					if d.loads && len(d.parts()) == 2 {
-						once.Do(func() {
-							close(reached)
-							select {
-							case <-goOn:
-							case <-r.Context().Done():
-							}
-						})
-					}
-					if d.far.Load() {
-						w.WriteHeader(http.StatusForbidden)
-						fmt.Fprintf(w, `{"code":%q}`, wire.Far)
-						return true
-					}
+				}
+				if r.Header.Get(wire.HeaderClass) != fmt.Sprint(wire.Spare) {
 					return false
 				}
-				d.phone = d.sit("Phone", t.TempDir())
-				d.phone.q.Set(false)
-				d.phone.save("/music.wav", make([]byte, mb))
-				d.phone.save("/A.mov", shot(play{Of: "A", Slow: .7}, all))
-				until(t, "the films", func() bool { return d.phone.d.O.Sending().Files == 0 })
-				d.s = d.sitWith("Mia", t.TempDir(), link.Options{Keep: 90 * mb, Run: "one", Free: d.free.Load})
-				if d.loads {
-					<-reached
-				} else {
-					until(t, "work on the copy", func() bool { x := d.s.q.Status().Extra; return !x.Loads && x.Part > .1 })
-				}
-				go func() {
-					time.Sleep(look * 3)
-					close(goOn)
-				}()
-				x.do(d)
-				got := func() string {
-					var all []string
-					filepath.WalkDir(d.dir, func(p string, e os.DirEntry, _ error) error {
-						if rel := strings.TrimPrefix(p, d.dir); strings.Contains(rel, "/Proxy/") && !strings.HasPrefix(rel, "/.piccolo") {
-							all = append(all, rel+": "+d.of(rel))
+				if loads && len(d.parts()) == 2 {
+					once.Do(func() {
+						close(reached)
+						select {
+						case <-goOn:
+						case <-r.Context().Done():
 						}
-						return nil
 					})
-					return strings.Join(all, ", ")
 				}
-				until(t, x.want, func() bool { return got() == x.want })
-				d.s.idle()
-				if got() != x.want {
-					t.Errorf("in the end: %q", got())
+				if d.slow.Load() {
+					time.Sleep(400 * time.Millisecond)
 				}
-				d.mu.Lock()
-				parts := slices.Sorted(slices.Values(d.fetched))
-				d.mu.Unlock()
-				if twice := len(parts) - len(slices.Compact(slices.Clone(parts))); twice > 1 { // one can be interrupted
-					t.Errorf("fetched twice: %q", parts)
+				if d.far.Load() {
+					w.WriteHeader(http.StatusForbidden)
+					fmt.Fprintf(w, `{"code":%q}`, wire.Far)
+					return true
 				}
-				if !regexp.MustCompile(x.made).MatchString(d.made()) {
-					t.Errorf("made of %q, want %q", d.made(), x.made)
-				}
-			})
-		}
+				return false
+			}
+			d.phone = d.sit("Phone", t.TempDir())
+			d.phone.q.Set(false)
+			d.phone.save("/music.wav", make([]byte, mb))
+			d.phone.save("/A.mov", shot(play{Of: "A", Slow: slow}, all))
+			until(t, "the films", func() bool { return d.phone.d.O.Sending().Files == 0 })
+			d.s = d.sitWith("Mia", d.home, link.Options{Keep: 90 * mb, Run: "one", Free: func() int64 { return d.size.Load() - used(d.home) }})
+			if loads {
+				<-reached
+			} else {
+				until(t, "work on the copy", func() bool { x := d.s.q.Status().Extra; return !x.Loads && x.Part > .1 })
+			}
+			go func() {
+				time.Sleep(500 * time.Millisecond) // longer than it takes until there is no room
+				close(goOn)
+			}()
+			x.do(d)
+			got := func() string {
+				var all []string
+				filepath.WalkDir(d.dir, func(p string, e os.DirEntry, _ error) error {
+					if rel := strings.TrimPrefix(p, d.dir); strings.Contains(rel, "/Proxy/") && !strings.HasPrefix(rel, "/.piccolo") {
+						all = append(all, rel+": "+d.of(rel))
+					}
+					return nil
+				})
+				return strings.Join(all, ", ")
+			}
+			until(t, x.want, func() bool { return got() == x.want })
+			d.s.idle()
+			if got() != x.want {
+				t.Errorf("in the end: %q", got())
+			}
+			d.mu.Lock()
+			parts := slices.Sorted(slices.Values(d.fetched))
+			d.mu.Unlock()
+			if twice := len(parts) - len(slices.Compact(slices.Clone(parts))); twice > 1 { // one can be interrupted
+				t.Errorf("fetched twice: %q", parts)
+			}
+			if d.bad.Load() > 0 {
+				t.Error("it has given a film back")
+			}
+			if !regexp.MustCompile(x.made).MatchString(d.made()) {
+				t.Errorf("made of %q, want %q", d.made(), x.made)
+			}
+		})
 	}
 }
 
@@ -543,35 +608,156 @@ func TestHelpSaysSo(t *testing.T) {
 	}
 }
 
-// When there is no room for the small copy of a film that was saved here, one that we
-// make for somebody else makes way.
-func TestHelpGivesRoom(t *testing.T) {
+// The rules for a film that nobody is at.
+func TestCheck(t *testing.T) {
 	b := newBench(t)
-	free := int64(90 * mb)
-	s := b.sitWith("Mia", t.TempDir(), link.Options{Keep: 90 * mb, Run: "one", Free: func() int64 { return free }})
-	s.save("/new.wav", make([]byte, mb))
+	s := b.sitWith("Mia", t.TempDir(), link.Options{Keep: 90 * mb, Run: "one", Free: func() int64 { return 30 * mb }}) // 20 MB may be written
+	s.save("/a.wav", make([]byte, mb))
 	until(t, "all sent", func() bool { return s.d.O.Sending().Files == 0 })
 	for _, x := range []struct {
-		own   bool
-		need  int64
-		ok    bool
-		left  int64
-		cache bool // that is only to be quick
+		name  string
+		do    func(name string) error
+		stays bool
 	}{
-		{false, 50 * mb, true, 9, true}, {false, 70 * mb, false, 9, true}, {true, 50 * mb, true, 9, true}, {true, 70 * mb, false, 0, false}, // a third stays free
+		{"as it was", func(string) error { return nil }, true},
+		{"for days", func(name string) error {
+			then := time.Now().Add(time.Hour - keeps)
+			return os.Chtimes(name, then, then)
+		}, true},
+		{"for too long", func(name string) error {
+			then := time.Now().Add(-keeps - time.Hour)
+			return os.Chtimes(name, then, then)
+		}, false},
+		{"it has made way, but a virus scanner is still at it", func(name string) error {
+			s.q.lent.file.Drop()
+			until(t, "it has gone", func() bool { return len(s.fetched()) == 0 })
+			return os.WriteFile(name, []byte("film"), 0o600)
+		}, false},
 	} {
-		s.q.lent = &lent{Path: "/A.mov", Have: 9}
-		if err := os.WriteFile(s.q.fetched(), make([]byte, 9), 0o600); err != nil {
+		if err := s.q.take(wire.Landed{Place: wire.Place{Path: "/A.mov"}}); err != nil {
 			t.Fatal(err)
 		}
-		f := &film{path: "/A.mov", lent: s.q.lent}
-		if x.own {
-			f = &film{path: "/B.mov"}
+		if s.q.room(&film{lent: s.q.lent}, 25*mb) || s.d.C.Size() < mb {
+			t.Error("others make way for the small copy of a film that nobody here has asked for")
 		}
-		ok := s.q.room(f, x.need)
-		time.Sleep(200 * time.Millisecond) // the others go a little later
-		if ok != x.ok || s.holds() != x.left || (s.q.lent == nil) != (x.left == 0) || (s.d.C.Size() > 0) != x.cache {
-			t.Errorf("%+v: %v, and %d bytes are left, and %d others", x, ok, s.holds(), s.d.C.Size())
+		name := filepath.Join(s.q.dir, s.q.lent.Data)
+		f, err := os.OpenFile(name, os.O_WRONLY, 0)
+		if err == nil {
+			err = errors.Join(s.q.remember(s.q.lent, f), f.Close(), x.do(name))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.q.check()
+		if _, err := os.Stat(note(s.q.dir)); (s.q.lent != nil) != x.stays || (err == nil) != x.stays {
+			t.Errorf("%s: we go on with %+v, and the note: %v", x.name, s.q.lent, err)
+		}
+		s.q.drop()
+	}
+}
+
+// used is how much our app has on a computer.
+func used(home string) (n int64) {
+	filepath.WalkDir(home, func(_ string, e os.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			if fi, err := e.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+// explorer saves a file like Windows' File Explorer: that sets its size first.
+func (s *seat) explorer(p string, size int64) error {
+	ctx := context.Background()
+	h, err := s.d.Create(ctx, p, wire.Waiting)
+	if err != nil {
+		return err
+	}
+	defer h.Close()
+	if err := h.Truncate(ctx, size); err != nil {
+		return err
+	}
+	for at := int64(0); at < size; at += mb {
+		if _, err := h.WriteAt(ctx, make([]byte, mb), at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A film that a computer has fetched stays as long as there is room, and makes way when
+// somebody needs that. Here a film with 14 MB is on a computer that has room for 45 MB, and
+// we leave a third of that alone.
+func TestHelpGivesRoom(t *testing.T) {
+	for _, x := range []struct {
+		name  string
+		do    func(s *seat, others *atomic.Int64) error
+		stays bool
+	}{
+		{"somebody saves as much as fits here", func(s *seat, _ *atomic.Int64) error { return s.explorer("/x.mov", 29*mb) }, false},
+		{"somebody saves a little", func(s *seat, _ *atomic.Int64) error { return s.explorer("/x.mov", 6*mb) }, true},
+		{"somebody plays another film", func(s *seat, _ *atomic.Int64) error {
+			h, err := s.d.Open(context.Background(), "/music/other.wav", false, wire.Waiting)
+			if err != nil {
+				return err
+			}
+			defer h.Close()
+			_, err = h.ReadAt(context.Background(), make([]byte, 9*mb), 0)
+			return err
+		}, true},
+		{"another program needs a little", func(_ *seat, others *atomic.Int64) error { others.Store(3 * mb); return nil }, true},
+		{"another program needs a lot", func(s *seat, others *atomic.Int64) error {
+			others.Store(26 * mb)
+			until(t, "room", func() bool { return s.holds() == 0 }) // we look every 10 seconds
+			return nil
+		}, false},
+		{"a film from here needs a small copy", func(s *seat, _ *atomic.Int64) error {
+			s.save("/x.mov", shot(play{Of: "x", Len: 8}, 12*mb))
+			s.rest(1)
+			return nil
+		}, false},
+	} {
+		for _, when := range []string{"while it makes the copy", "while it has no mains", "after a restart"} {
+			if when == "after a restart" && x.stays {
+				continue
+			}
+			t.Run(x.name+", "+when, func(t *testing.T) {
+				b := helpful(t)
+				var off atomic.Bool
+				var others atomic.Int64
+				b.power = func() bool { return !off.Load() }
+				b.put("music/other.wav", make([]byte, 9*mb))
+				film := shot(play{Of: "A", Slow: 60}, 14*mb)
+				b.put("A.mov", film)
+				home := t.TempDir()
+				o := link.Options{Keep: 11 * mb, Run: "one", Free: func() int64 { return 45*mb - used(home) - others.Load() }}
+				s := b.sitWith("Mia", home, o)
+				until(t, "all of the film", func() bool { x := s.q.Status().Extra; return x.Path != "" && !x.Loads })
+				switch when {
+				case "while it has no mains":
+					off.Store(true)
+					until(t, "a pause", func() bool { return s.q.Status().Extra.Path == "" })
+				case "after a restart":
+					s.end()
+					s = b.sitWith("Mia", home, o)
+				}
+				time.Sleep(400 * time.Millisecond) // the engine does not look at the room more often than that
+				if err := x.do(s, &others); err != nil {
+					t.Error(err)
+				}
+				time.Sleep(4 * look)
+				if x.stays {
+					s.has(film)
+				} else if n := s.holds(); n > 0 {
+					t.Errorf("%d bytes are still here", n)
+				}
+				if got := b.parts(); len(got) != 4 {
+					t.Errorf("fetched %q", got)
+				}
+			})
 		}
 	}
 }
@@ -624,6 +810,91 @@ func TestHelpUnread(t *testing.T) {
 	}
 }
 
+// The box has to hear that a film does not work on this computer, or it would name the same
+// one again and again.
+func TestHelpGivesBack(t *testing.T) {
+	b := helpful(t)
+	b.folder("Films", shot(play{Of: "broken"}, mb), shot(play{Of: "good"}, mb))
+	var bad atomic.Int64
+	b.first = func(w http.ResponseWriter, r *http.Request) bool {
+		if !r.URL.Query().Has("bad") || bad.Add(1) > 2 {
+			return false
+		}
+		if b.made() != "broken" {
+			t.Errorf("made of %q meanwhile", b.made())
+		}
+		w.WriteHeader(http.StatusLocked)
+		fmt.Fprintf(w, `{"code":%q}`, wire.Busy)
+		return true
+	}
+	s := b.sit("Mia", t.TempDir())
+	b.want("Films/Proxy/1.mov", "small good")
+	s.idle()
+	if n := bad.Load(); n != 3 || b.made() != "broken good" {
+		t.Errorf("it said so %d times, made of %q", n, b.made())
+	}
+}
+
+// Only when the box says that a film needs no small copy any more was all the work for
+// nothing. Any other answer may be a mistake.
+func TestHelpWrongAnswer(t *testing.T) {
+	for code, times := range map[string]int64{wire.NotFound: 3, wire.Broken: 3, wire.Gone: 1000} {
+		t.Run(code, func(t *testing.T) {
+			b := helpful(t)
+			film := shot(play{Of: "A", Slow: 15}, 2*piece+1)
+			b.put("A.mov", film)
+			var left atomic.Int64
+			b.first = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/v1/film" || !r.URL.Query().Has("p") || left.Load() <= 0 {
+					return false
+				}
+				left.Add(-1)
+				w.WriteHeader(map[string]int{wire.NotFound: http.StatusNotFound, wire.Broken: http.StatusInternalServerError, wire.Gone: http.StatusGone}[code])
+				fmt.Fprintf(w, `{"code":%q}`, code)
+				return true
+			}
+			s := b.sit("Mia", t.TempDir())
+			works := func() bool { x := s.q.Status().Extra; return !x.Loads && x.Part > 0 }
+			until(t, "work on the copy", works)
+			left.Store(times)
+			if code == wire.Gone {
+				until(t, "room", func() bool { return s.holds() == 0 })
+				return
+			}
+			until(t, "these answers", func() bool { return left.Load() == 0 })
+			until(t, "work on the copy goes on", works)
+			if s.has(film); len(b.parts()) != 3 {
+				t.Errorf("fetched %q", b.parts())
+			}
+		})
+	}
+}
+
+// If a file has the name of the folder for small copies, there is no place for them. Then
+// nobody spends time on any.
+func TestNoFolder(t *testing.T) {
+	b := helpful(t)
+	b.put("Day/theirs.mov", shot(play{Of: "theirs"}, 5*mb))
+	b.power = nil
+	s := b.sit("Mia", t.TempDir())
+	s.save("/Day/Proxy", []byte("a file"))
+	until(t, "all sent", func() bool { return s.d.O.Sending().Files == 0 })
+	s.save("/Day/mine.mov", shot(play{Of: "mine"}, mb))
+	until(t, "it has heard of this film", func() bool { return s.q.Status().All == 1 })
+	s.rest(0)
+	b.power = func() bool { return true }
+	other := b.sit("Asha", t.TempDir())
+	other.idle()
+	if got := b.made(); got != "" || len(b.parts()) > 0 {
+		t.Errorf("made of %q, fetched %q", got, b.parts())
+	}
+	if err := s.d.Remove(context.Background(), "/Day/Proxy", wire.Background); err != nil {
+		t.Fatal(err)
+	}
+	b.want("Day/Proxy/theirs.mov", "small theirs")
+	b.want("Day/Proxy/mine.mov", "small mine")
+}
+
 // The line can break again and again. That does not matter as long as more comes each time.
 func TestHelpHurdles(t *testing.T) {
 	b := helpful(t)
@@ -655,9 +926,7 @@ func TestHelpHurdles(t *testing.T) {
 	}
 	s := b.sit("Mia", t.TempDir())
 	until(t, "all of it", func() bool { x := s.q.Status().Extra; return x.Path != "" && !x.Loads })
-	if is, err := os.ReadFile(s.q.fetched()); !bytes.Equal(is, film) {
-		t.Errorf("this is not the film: %d bytes, %v", len(is), err)
-	}
+	s.has(film)
 	b.want("Proxy/A.mov", "small A")
 	if back.Load() > 0 {
 		t.Error("it has given the film back")

@@ -93,7 +93,7 @@ func (x *disk) forget() {
 	dir := filepath.Join(home(), "disks", x.id)
 	all := []string{dir}
 	if unsent(x.id) > 0 {
-		all = []string{filepath.Join(dir, "parts"), filepath.Join(dir, "small")}
+		all = []string{filepath.Join(dir, "parts"), proxiesIn(x.id)}
 	}
 	for _, dir := range all {
 		if err := os.RemoveAll(dir); err != nil {
@@ -112,6 +112,9 @@ func (x *disk) change(f func(s *words.Disk)) {
 func (x *disk) run(ctx context.Context) {
 	var d *link.Disk
 	for pause := time.Second; ; pause = min(2*pause, 20*time.Second) {
+		if x.id != "" {
+			small.Tidy(proxiesIn(x.id)) // the disk may not be there for a long time
+		}
 		var err error
 		if d, err = link.Connect(x.link, x.name, x.device, filepath.Join(home(), "disks"), room()); err == nil {
 			break
@@ -159,7 +162,7 @@ func (x *disk) run(ctx context.Context) {
 // makeProxies makes small copies of the films that programs here save, and of others on
 // the disk that have none, until ctx ends. The function it returns waits for that.
 func (x *disk) makeProxies(ctx context.Context, d *link.Disk) (wait func()) {
-	dir := filepath.Join(home(), "disks", d.T.Hello().DiskID, "small")
+	dir := proxiesIn(d.T.Hello().DiskID)
 	if _, err := os.Stat(ffmpegAt()); err != nil {
 		log.Printf("no proxies: %v", err)
 		d.StayNone() // films that waited for one
@@ -182,6 +185,9 @@ func (x *disk) makeProxies(ctx context.Context, d *link.Disk) (wait func()) {
 	}()
 	return func() { <-done }
 }
+
+// proxiesIn is where small copies of films on a disk are made.
+func proxiesIn(id string) string { return filepath.Join(home(), "disks", id, "small") }
 
 // room is how much of this computer may be used.
 func room() link.Options {

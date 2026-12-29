@@ -981,3 +981,24 @@ func TestBelow(t *testing.T) {
 		t.Error("another folder")
 	}
 }
+
+// A film gets another name, and the next one is saved as the first one was, before the box
+// has looked at the folder. It takes the first small copy along all the same.
+func TestNameUsedAgain(t *testing.T) {
+	quiet := share.Pace.Quiet
+	t.Cleanup(func() { share.Pace.Quiet = quiet })
+	share.Pace.Quiet = 1500 * time.Millisecond // our app is faster than that
+	b := newBench(t)
+	s := b.sit("Mia", t.TempDir())
+	s.save("/A.mov", shot(play{Of: "first"}, mb))
+	s.rest(1)
+	b.want("Proxy/A.mov", "small first")
+	s.move("/A.mov", "/B.mov")
+	s.save("/A.mov", shot(play{Of: "second"}, mb+5))
+	b.want("Proxy/A.mov", "small second")
+	b.want("Proxy/B.mov", "small first")
+	time.Sleep(share.Pace.Quiet)
+	if got := b.names("Proxy"); b.made() != "first second" || !slices.Equal(got, []string{"A.mov", "B.mov"}) {
+		t.Errorf("there are %q, made of %q", got, b.made())
+	}
+}

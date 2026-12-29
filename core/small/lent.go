@@ -3,6 +3,7 @@ package small
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"os"
@@ -20,12 +21,11 @@ import (
 // copy. The box lets us only if this computer is in the same home as the disk.
 //
 // Fetching a film can take hours. So what has come of it stays on this computer, and we
-// go on with it after a restart. It makes way when others need the room: as much as it
-// takes has to be free as well.
+// go on with it after a restart. It makes way when anybody else needs the room.
 
 // ask is how long we wait before we ask the box once more for a film. After every atWork it
 // hears that we are still at one. yield is how long we wait while others use the disk, and
-// look is how often we see whether this computer can still go on. respite is how long it
+// look is how often we see whether this computer has mains power. respite is how long it
 // asks for nothing when a few films in a row have not worked, because perhaps something is
 // wrong with it.
 var ask, atWork, yield, look, respite = 5 * time.Minute, time.Minute, 5 * time.Second, 10 * time.Second, time.Hour // shorter in tests
@@ -50,41 +50,72 @@ type Extra struct {
 type lent struct {
 	Path  string
 	Film  wire.Entry
-	Have  int64 // so much of it is here
-	tries int   // that got no further, one after the other
+	Data  string      // the file in our folder that it comes into
+	Have  int64       // so much of it is here
+	tries int         // that got no further, one after the other
+	file  *link.Spare // the same file
 }
 
-func (q *Queue) fetched() string { return filepath.Join(q.dir, "film.data") }
-func (q *Queue) note() string    { return filepath.Join(q.dir, "film.json") }
+func note(dir string) string { return filepath.Join(dir, "film.json") }
 
-// begun returns the film that we were at when our app ended, if there was one.
-func (q *Queue) begun() *lent {
+// Tidy deletes what is of no use any more in dir, the folder of a queue. The queue does that
+// itself, but there is none as long as the disk cannot be reached.
+func Tidy(dir string) { begun(dir) }
+
+// begun returns the film that our app was at when it ended, if there was one and it is
+// still of use. It deletes everything else.
+func begun(dir string) *lent {
 	x := &lent{}
-	if b, err := os.ReadFile(q.note()); err == nil && json.Unmarshal(b, x) == nil {
-		return x
+	if b, err := os.ReadFile(note(dir)); err != nil || json.Unmarshal(b, x) != nil || x.spoilt(dir) {
+		x = nil
 	}
-	os.Remove(q.fetched())
-	return nil
+	all, _ := os.ReadDir(dir)
+	for _, e := range all {
+		if name := filepath.Join(dir, e.Name()); x == nil || e.Name() != x.Data && name != note(dir) {
+			os.Remove(name)
+		}
+	}
+	return x
+}
+
+// spoilt reports whether less of a film is here than we have noted, or whether nothing more
+// has come of it for a long time.
+func (x *lent) spoilt(dir string) bool {
+	is, err := os.Stat(filepath.Join(dir, x.Data))
+	return err != nil || !is.Mode().IsRegular() || is.Size() < x.Have || time.Since(is.ModTime()) > keeps
+}
+
+func (x *lent) gone() bool {
+	select {
+	case <-x.file.Gone():
+		return true
+	default:
+		return false
+	}
+}
+
+// take begins with a film that the box has named.
+func (q *Queue) take(l wire.Landed) error {
+	f, err := os.CreateTemp(q.dir, "film-*.data")
+	if err != nil {
+		return err
+	}
+	q.lent = &lent{Path: l.Path, Film: l.Entry, Data: filepath.Base(f.Name()), file: q.d.C.Spare(f.Name(), 0)}
+	return f.Close()
 }
 
 // drop forgets the film that we are at.
 func (q *Queue) drop() {
 	if q.lent != nil {
+		os.Remove(note(q.dir))
+		q.lent.file.Drop()
 		q.lent = nil
-		os.Remove(q.note())
-		os.Remove(q.fetched())
 	}
 }
 
-// check gives up a film if there is no longer enough room for it, or if it is not going
-// to come to an end.
+// check forgets a film that has made way, or that is not going to come to an end.
 func (q *Queue) check() {
-	x := q.lent
-	if x == nil {
-		return
-	}
-	is, err := os.Stat(q.fetched())
-	if q.d.Left() < x.Film.Size || err == nil && (is.Size() < x.Have || time.Since(is.ModTime()) > keeps) || err != nil && x.Have > 0 {
+	if x := q.lent; x != nil && (x.gone() || x.spoilt(q.dir)) {
 		q.drop()
 	}
 }
@@ -103,20 +134,26 @@ func sleep(ctx context.Context, t time.Duration) {
 func (q *Queue) help(ctx context.Context) {
 	said := ""
 	for ctx.Err() == nil {
-		q.check()
 		wait, err := q.one(ctx)
 		if err != nil && ctx.Err() == nil && err.Error() != said {
 			said = err.Error()
 			log.Printf("a film that came without a small copy has to wait: %s", said)
 		}
-		for end := time.Now().Add(wait); ctx.Err() == nil && time.Now().Before(end); q.check() {
-			sleep(ctx, min(look, time.Until(end)))
-		}
+		sleep(ctx, wait)
 	}
 }
 
 // one goes on with a film, or asks for the next one. It says when to do that again.
 func (q *Queue) one(ctx context.Context) (wait time.Duration, err error) {
+	q.check()
+	if l := q.lent; l != nil && l.tries >= often {
+		// It does not work here, and the box must not name it to this computer again.
+		if err := q.d.R.GiveBack(ctx, l.Film.Ver); err != nil {
+			return again, err
+		}
+		q.drop()
+		return yield, nil
+	}
 	if d := time.Until(q.rests); d > 0 {
 		return d, nil
 	} else if !q.pairs() || !q.Power() {
@@ -124,27 +161,34 @@ func (q *Queue) one(ctx context.Context) (wait time.Duration, err error) {
 	}
 	if q.lent == nil {
 		l, err := q.d.R.Lacking(ctx, q.d.Left()/2)
+		if err == nil && l.Path != "" {
+			err = q.take(l)
+		}
 		if err != nil || l.Path == "" {
 			return ask, err
 		}
-		q.lent = &lent{Path: l.Path, Film: l.Entry}
 	}
 	l := q.lent
-	if err := q.still(ctx, l); final(err) {
+	if err := q.still(ctx, l); link.Is(err, wire.Gone) {
 		q.drop() // it has a small copy by now, or needs none
 		return yield, nil
 	} else if err != nil {
 		return again, err
 	}
 	c, stop := context.WithCancel(ctx)
-	looked, size := make(chan struct{}), l.Film.Size
+	looked := make(chan struct{})
 	go func() {
 		defer close(looked)
 		for c.Err() == nil {
-			if !q.Power() || q.d.Left() < size {
+			if !q.Power() {
 				stop()
 			}
-			sleep(c, look)
+			select {
+			case <-c.Done():
+			case <-l.file.Gone():
+				stop()
+			case <-time.After(look):
+			}
 		}
 	}()
 	defer func() { stop(); <-looked }()
@@ -163,14 +207,15 @@ func (q *Queue) one(ctx context.Context) (wait time.Duration, err error) {
 	case link.Is(err, wire.Far): // this computer was taken elsewhere
 		return ask, err
 	}
-	if l.tries++; l.tries >= often {
+	if l.tries++; l.tries >= often && errors.Is(err, link.ErrFull) {
+		q.drop() // there is nothing wrong with it
+		return ask, err
+	} else if l.tries >= often {
 		log.Printf("this computer cannot make a small copy of %s: %v", l.Path, err)
 		if q.failed++; q.failed >= fails {
 			q.rests = time.Now().Add(respite)
 		}
-		q.d.R.GiveBack(ctx, l.Film.Ver)
-		q.drop()
-		return yield, nil
+		return 0, nil
 	} else if final(err) {
 		return yield, nil // the box knows where it is now, or that it needs none any more
 	}
@@ -196,11 +241,8 @@ func (q *Queue) still(ctx context.Context, x *lent) error {
 
 // fetch brings what is missing of a film to this computer.
 func (q *Queue) fetch(ctx context.Context, x *film) error {
-	l, how := x.lent, os.O_CREATE|os.O_WRONLY
-	if l.Have == 0 {
-		how |= os.O_TRUNC
-	}
-	f, err := os.OpenFile(q.fetched(), how, 0o600)
+	l := x.lent
+	f, err := os.OpenFile(filepath.Join(q.dir, l.Data), os.O_WRONLY, 0)
 	if err != nil {
 		return err
 	}
@@ -214,9 +256,13 @@ func (q *Queue) fetch(ctx context.Context, x *film) error {
 			}
 			told = time.Now()
 		}
+		if !q.d.Fits(piece) {
+			return link.ErrFull
+		}
 		n, err := q.load(ctx, l, f)
 		if n > 0 {
 			l.Have, l.tries = l.Have+n, 0
+			l.file.Grow(n)
 		}
 		if link.Is(err, wire.Busy) {
 			sleep(ctx, yield)
@@ -256,7 +302,7 @@ func (q *Queue) remember(x *lent, f *os.File) error {
 	if err != nil {
 		return err
 	}
-	n, err := os.Create(q.note() + ".new")
+	n, err := os.Create(note(q.dir) + ".new")
 	if err != nil {
 		return err
 	}
@@ -267,7 +313,7 @@ func (q *Queue) remember(x *lent, f *os.File) error {
 		err = e
 	}
 	if err == nil {
-		err = os.Rename(q.note()+".new", q.note())
+		err = os.Rename(note(q.dir)+".new", note(q.dir))
 	}
 	return err
 }
@@ -275,7 +321,7 @@ func (q *Queue) remember(x *lent, f *os.File) error {
 // supply makes the small copy of a film that is here now, and puts it on the disk.
 func (q *Queue) supply(ctx context.Context, x *film) error {
 	l := x.lent
-	f, err := os.Open(q.fetched())
+	f, err := os.Open(filepath.Join(q.dir, l.Data))
 	if err != nil {
 		return err
 	}
@@ -290,7 +336,7 @@ func (q *Queue) supply(ctx context.Context, x *film) error {
 			return err
 		}
 	} else if err != nil {
-		if is == cannot {
+		if is == cannot && ctx.Err() == nil && !errors.Is(err, link.ErrFull) {
 			l.tries = often // it is not going to work the next time
 		}
 		return err

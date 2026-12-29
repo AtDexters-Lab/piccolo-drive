@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"sync"
 	"time"
 )
@@ -171,13 +172,16 @@ func (c *Cache) Size() int64 {
 	for _, l := range c.locals {
 		n += l.size
 	}
+	for _, s := range c.spares {
+		n += s.size
+	}
 	return n
 }
 
 // Shrink forgets at least n bytes, if there are so many: first the files that
-// were just sent, then what was not read for the longest time, and last the
-// files that are still needed here. What is about to be deleted anyway counts
-// too. It returns how much that is altogether.
+// were just sent, then what was not read for the longest time, then spare files,
+// and last the files that are still needed here. What is about to be deleted
+// anyway counts too. It returns how much that is altogether.
 func (c *Cache) Shrink(n int64) int64 {
 	going, _ := c.shrink(n, true)
 	return going
@@ -200,8 +204,59 @@ func (c *Cache) shrink(n int64, all bool) (going int64, gone <-chan struct{}) {
 	for c.leaving < n && c.segLRU.Len() > 0 {
 		c.dropLocked(c.segLRU.Back().Value.(*segment))
 	}
+	for c.leaving < n && len(c.spares) > 0 {
+		c.dropSpareLocked(c.spares[0])
+	}
 	if all {
 		locals(true)
 	}
 	return c.leaving, c.thrown
+}
+
+// Spare is a file on this computer that nobody here has asked for. It stays as long as there
+// is room, and makes way when a program needs that, or when other programs fill up this
+// computer.
+type Spare struct {
+	c    *Cache
+	name string
+	size int64
+	gone chan struct{}
+}
+
+// Spare looks after such a file, which has n bytes so far. Its name must never come back.
+func (c *Cache) Spare(name string, n int64) *Spare {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := &Spare{c, name, n, make(chan struct{})}
+	c.spares = append(c.spares, s)
+	return s
+}
+
+// Grow says that it has n more bytes now.
+func (s *Spare) Grow(n int64) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.size += n
+}
+
+// Gone is closed when it has to make way. Whoever has the file open closes it then, because
+// Windows does not delete it before.
+func (s *Spare) Gone() <-chan struct{} { return s.gone }
+
+// Drop deletes it.
+func (s *Spare) Drop() {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.c.dropSpareLocked(s)
+}
+
+func (c *Cache) dropSpareLocked(s *Spare) {
+	i := slices.Index(c.spares, s)
+	if i < 0 {
+		return
+	}
+	c.spares = slices.Delete(c.spares, i, i+1)
+	c.leaving += s.size
+	close(s.gone)
+	c.throwLocked(rubbish{name: s.name, size: s.size})
 }
