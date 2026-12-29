@@ -523,6 +523,11 @@ func (a *app) event(x *disk, e link.Event) {
 
 // refused explains why Windows says that somebody needs permission.
 func (a *app) refused(why winfs.Why, p string) {
+	disk, rest, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+	looks := why == winfs.OnlyLook || rest != "" && a.shelf.ReadOnly(p)
+	if looks {
+		p = "/" + disk // it is the same for all that is on it
+	}
 	lately := func(x string) bool { return time.Since(a.last[x]) < 8*time.Second }
 	if len(a.disks) == 0 || lately(p) {
 		return
@@ -536,13 +541,12 @@ func (a *app) refused(why winfs.Why, p string) {
 		clear(a.last)
 	}
 	a.last[p] = time.Now()
-	disk, rest, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 	name := "“" + words.Short(path.Base(p), 40) + "”"
 	switch {
 	case why == winfs.OnlyDisks:
 		a.tray.Say("Open a disk first", "This drive only holds the folders of the disks. Put your files into one of them, for example “"+a.disks[0].place.Name()+"”.", nil)
-	case why == winfs.OnlyLook:
-		a.tray.Say("Nothing can be added to “"+words.Short(disk, 40)+"”", "You can open and copy its files. With this link nobody can add or change anything.", nil)
+	case looks:
+		a.tray.Say("Nothing can be changed on “"+words.Short(disk, 32)+"”", "With this link you can open and copy the files, but not add, change or delete anything.", nil)
 	case rest == "":
 		a.tray.Say(name+" is a whole disk", "It cannot be deleted or renamed here. To take it out of this drive, click the Piccolo icon next to the clock with the right mouse button.", nil)
 	default:
