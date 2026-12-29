@@ -3,6 +3,7 @@ package link
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"time"
 )
@@ -36,18 +37,18 @@ func (r *room) lookLocked() {
 	r.at = time.Now()
 }
 
-// fits reports whether n bytes can be written without waiting.
-func (r *room) fits(n int64) bool {
+// now is how many bytes can be written without waiting.
+func (r *room) now() int64 {
 	if r.free == nil {
-		return true
+		return math.MaxInt64
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lookLocked()
-	return r.left >= n
+	return r.left
 }
 
-// clear is the same, but what is not needed here makes way first.
+// clear reports whether n bytes can be written once what is not needed here has made way.
 func (r *room) clear(n int64) bool {
 	if r.free == nil {
 		return true

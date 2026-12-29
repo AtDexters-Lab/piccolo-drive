@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 )
 
 // What FFmpeg 8.1.4, as we build it, says about films like those of cameras.
@@ -127,8 +129,16 @@ func TestReal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if is.Width != 160 || is.Height != 90 || is.Timecode != "01:02:03;04" || !slices.Equal(is.Sounds, []string{"aac", "alac"}) || !is.Light() {
+	if is.Width != 160 || is.Height != 90 || is.Timecode != "01:02:03;04" || !slices.Equal(is.Sounds, []string{"aac", "alac"}) {
 		t.Errorf("%+v", is)
+	}
+	// The box finds out by itself how long a film is.
+	fi, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := films.Length(f, fi.Size()); (l - is.Length).Abs() > 20*time.Millisecond {
+		t.Errorf("%v, but the box thinks %v", is.Length, l)
 	}
 	to, far := filepath.Join(t.TempDir(), "ünd more.mov"), 0.0
 	if err := Make(ctx, tool, is, f, to, "Small copy", func(p float64) { far = p }); err != nil {
@@ -144,7 +154,7 @@ func TestReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := *is
-	want.Sounds, want.Comment, want.Bits, want.Length = []string{"aac", "pcm_s16le"}, "Small copy", got.Bits, got.Length
+	want.Sounds, want.Comment, want.Length = []string{"aac", "pcm_s16le"}, "Small copy", got.Length
 	if fmt.Sprintf("%+v", *got) != fmt.Sprintf("%+v", want) || (got.Length-is.Length).Abs() > 50*time.Millisecond || far < .5 {
 		t.Errorf("%+v, want %+v; heard of %v", got, want, far)
 	}

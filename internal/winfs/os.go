@@ -33,6 +33,18 @@ func Free(dir string) int64 {
 	return int64(mine)
 }
 
+var powerStatus = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemPowerStatus")
+
+// Mains reports whether this computer has mains power, or no battery at all.
+func Mains() bool {
+	var s struct {
+		mains, battery, percent, saver byte
+		left, full                     uint32
+	}
+	ok, _, _ := powerStatus.Call(uintptr(unsafe.Pointer(&s)))
+	return ok != 0 && s.mains != 0
+}
+
 var changeNotify = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
 
 // readAgain makes File Explorer read a folder again, if some window shows it.

@@ -88,7 +88,11 @@ func (d *Disk) Straight() bool { return d.R.line.Straight() }
 
 // Fits reports whether n more bytes can be written without waiting for room on
 // this computer.
-func (d *Disk) Fits(n int) bool { return d.room.fits(int64(n)) }
+func (d *Disk) Fits(n int) bool { return d.room.now() >= int64(n) }
+
+// Left is how many bytes can be written like that. It is less than nothing if this
+// computer is too full already.
+func (d *Disk) Left() int64 { return d.room.now() }
 
 // Room reports whether there is room for n bytes on this computer, once what is
 // not needed here any more has made way.

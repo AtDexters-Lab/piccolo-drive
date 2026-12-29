@@ -77,8 +77,12 @@ func TestMain(m *testing.M) {
 	box := func(kind string, b []byte) []byte {
 		return append(append(binary.BigEndian.AppendUint32(nil, uint32(8+len(b))), kind...), b...)
 	}
+	spoilt := x.Of == "spoilt"
 	x.Of = "small " + x.Of
 	in, _ := json.Marshal(x)
+	if spoilt {
+		in = in[1:]
+	}
 	all := slices.Concat(box("ftyp", []byte("qt  ")), box("moov", slices.Concat(box("mvhd", make([]byte, 100)), box("udta", box("\xa9cmt", []byte("\x00\x40\x00\x00"+arg("-metadata")))))), box("free", make([]byte, x.Big<<20)), box("mdat", in))
 	if os.WriteFile(strings.TrimPrefix(os.Args[len(os.Args)-1], "file:"), all, 0o600) != nil {
 		os.Exit(1)
@@ -92,8 +96,13 @@ type bench struct {
 	line *slowline.Line
 	link string
 
+	tool  string                                                   // our program, on computers that sit down after this was set
+	power func() bool                                              // of the same
+	first func(w http.ResponseWriter, r *http.Request) (done bool) // sees every question to the box, and can answer it
+
 	mu      sync.Mutex
 	deletes []string // what our app has asked the box to delete
+	fetched []string // the parts of films that it has fetched to make small copies for others, and of which version
 }
 
 func newBench(t *testing.T) *bench { return benchWith(t, true, true) }
@@ -101,7 +110,7 @@ func newBench(t *testing.T) *bench { return benchWith(t, true, true) }
 // benchWith is for a box that keeps films and their small copies together, or for one that
 // does not, and says so to our app, or does not.
 func benchWith(t *testing.T, does, says bool) *bench {
-	b := &bench{t: t, dir: t.TempDir()}
+	b := &bench{t: t, dir: t.TempDir(), tool: os.Args[0]}
 	t.Setenv("ACT_AS_FFMPEG", b.dir+".made")
 	if was := share.Pace; !does {
 		share.Pace.Quiet, share.Pace.Most, share.Pace.First = time.Hour, time.Hour, time.Hour
@@ -118,6 +127,12 @@ func benchWith(t *testing.T, does, says bool) *bench {
 			b.deletes = append(b.deletes, r.URL.RawQuery)
 			b.mu.Unlock()
 		}
+		if b.first != nil && b.first(w, r) {
+			return
+		}
+		if r.Header.Get(wire.HeaderClass) == fmt.Sprint(wire.Spare) {
+			w = &partly{w, b, r.URL.Query().Get("p") + " " + strings.TrimPrefix(r.Header.Get("Range"), "bytes=")}
+		}
 		if says || r.URL.Path != "/v1/hello" {
 			h.ServeHTTP(w, r)
 			return
@@ -132,6 +147,24 @@ func benchWith(t *testing.T, does, says bool) *bench {
 	b.link = "http://" + b.line.Addr() + "/d/key"
 	t.Cleanup(func() { b.line.Close(); web.CloseClientConnections(); web.Close(); s.Close() })
 	return b
+}
+
+// partly notes that a part of a film is sent.
+type partly struct {
+	http.ResponseWriter
+	b    *bench
+	what string
+}
+
+func (w *partly) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *partly) WriteHeader(code int) {
+	if code == http.StatusPartialContent {
+		w.b.mu.Lock()
+		w.b.fetched = append(w.b.fetched, w.what+" "+w.Header().Get("ETag"))
+		w.b.mu.Unlock()
+	}
+	w.ResponseWriter.WriteHeader(code)
 }
 
 // ages is for what has to come out the same whether the box or our app is an older one, that
@@ -169,7 +202,8 @@ func (b *bench) sitWith(name, home string, o link.Options) *seat {
 		b.t.Fatal(err)
 	}
 	s := &seat{t: b.t, d: d}
-	s.q = Open(d, os.Args[0], filepath.Join(home, "small"), func() { s.news.Add(1) })
+	s.q = Open(d, b.tool, filepath.Join(home, "small"), func() { s.news.Add(1) })
+	s.q.Power = b.power
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); s.q.Run(ctx) }()

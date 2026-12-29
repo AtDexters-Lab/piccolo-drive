@@ -25,7 +25,6 @@ type Film struct {
 	Width, Height int     // as people see it: phones store films lying on their side
 	Rate          float64 // pictures a second
 	Length        time.Duration
-	Bits          int64    // a second, everything together
 	Timecode      string   // of the first picture; "" if it has none
 	Sounds        []string // the kinds of its sound tracks, in their order
 	Clear         bool     // parts of it can be transparent
@@ -40,7 +39,27 @@ var (
 	// ErrClear says that a film has transparent parts. A small copy would show
 	// them black, which is worse than none.
 	ErrClear = errors.New("this film has transparent parts")
+
+	// errLight says that a film needs no small copy.
+	errLight = errors.New("this film is small enough")
+
+	// errMute says that our program does not work here, or not with this film.
+	errMute = errors.New("our program has said nothing")
 )
+
+// why says why a film is to have no small copy, on no computer. It is empty if err does
+// not mean that.
+func why(err error) string {
+	switch {
+	case errors.Is(err, errLight):
+		return "light"
+	case errors.Is(err, ErrUnknown):
+		return "unknown"
+	case errors.Is(err, ErrClear):
+		return "clear"
+	}
+	return ""
+}
 
 // known are the kinds of film that are tested, as our program calls them.
 var known = []string{"h264", "hevc", "prores", "dnxhd", "cfhd", "mpeg2video", "mjpeg"}
@@ -76,11 +95,13 @@ func Look(ctx context.Context, tool string, f *os.File) (*Film, error) {
 	} else if e := (*exec.ExitError)(nil); err != nil && !errors.As(err, &e) {
 		return nil, err
 	}
+	if !bytes.Contains(said.Bytes(), []byte("nput")) { // it always names its input
+		return nil, fmt.Errorf("%w: %v", errMute, err)
+	}
 	film, err := read(said.String())
 	if err != nil {
 		return nil, err
 	}
-	film.Bits = int64(float64(size) * 8 / film.Length.Seconds())
 	if film.Timecode == "" {
 		film.Timecode = sonyTime(f, size, film.Rate)
 	}

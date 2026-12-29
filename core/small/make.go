@@ -18,15 +18,7 @@ import (
 	"time"
 )
 
-const (
-	// enough is how much a film may need a second and still go without a small
-	// copy: that would hardly be smaller.
-	enough = 12e6
-	most   = 8e6 // what the picture of a small copy needs a second, at most
-)
-
-// Light reports whether a film needs no small copy.
-func (f *Film) Light() bool { return f.Bits <= enough }
+const most = 8e6 // what the picture of a small copy needs a second, at most
 
 // fit is the size of the small copy: at most Full HD, lying or standing.
 func (f *Film) fit() (w, h int) {
@@ -152,7 +144,7 @@ func Make(ctx context.Context, tool string, f *Film, from *os.File, to, comment 
 	defer made.Close()
 	is, err := Look(ctx, tool, made)
 	if err != nil {
-		return err
+		return fmt.Errorf("looking at the small copy: %v", err) // the film itself is not unknown
 	}
 	if d := (is.Length - f.Length).Abs(); d > 250*time.Millisecond+f.Length/200 {
 		return fmt.Errorf("%w: %v of %v", errShort, is.Length, f.Length)

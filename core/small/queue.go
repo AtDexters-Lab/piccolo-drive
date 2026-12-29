@@ -44,11 +44,21 @@ type Queue struct {
 	dir  string // on this computer
 	news func()
 
+	// Power says whether this computer has mains power. Only then it makes small copies
+	// of films that came without one, and never if this is nil.
+	Power func() bool
+
 	marks sync.Mutex // taken first; see stay
 	mu    sync.Mutex
 	films []*film // as they came
 	off   bool
+	extra *film // that came without a small copy, while we are at it
 	more  chan struct{}
+
+	// These are for Run and whatever it calls. See lent.go.
+	lent   *lent
+	failed int       // so many films in a row have not worked here
+	rests  time.Time // until then
 }
 
 type state int
@@ -70,6 +80,8 @@ type film struct {
 	tries int                // how often that has begun since the film was saved
 	lost  bool               // it was not in its place the last time
 	err   error              // what stood in the way the last time
+	lent  *lent              // if it came without a small copy, and we have it from the box
+	loads bool               // it is still on its way from there
 }
 
 // Status is how the small copies are doing, since the last time that nothing
@@ -79,6 +91,7 @@ type Status struct {
 	Now        string  // the film that is being worked on
 	Part       float64 // how much of that is done
 	Not        []Not   // films that cannot have one
+	Extra      Extra   // these do not count
 }
 
 // Not is a film that cannot have a small copy: ErrUnknown, ErrClear,
@@ -100,6 +113,7 @@ func Open(d *link.Disk, tool, dir string, news func()) *Queue {
 		log.Printf("there is no place to make small copies in: %v", err)
 	}
 	os.Remove(q.made())
+	q.lent = q.begun()
 	d.O.Follow(q.follow)
 	return q
 }
@@ -115,7 +129,9 @@ func (q *Queue) Set(on bool) {
 		for _, x := range q.films {
 			x.state = drops
 		}
-		q.changedLocked()
+	}
+	q.changedLocked()
+	if !on {
 		q.films = nil
 	}
 	q.mu.Unlock()
@@ -128,6 +144,9 @@ func (q *Queue) Set(on bool) {
 func (q *Queue) Status() (s Status) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if x := q.extra; x != nil {
+		s.Extra = Extra{x.path, x.loads, x.part}
+	}
 	for _, x := range q.films {
 		if !x.sure {
 			continue
@@ -251,13 +270,25 @@ func below(p, dir string) (rest string, ok bool) {
 	return p[len(dir):], true
 }
 
-// Run makes small copies until ctx ends.
+// Run makes small copies until ctx ends. Meanwhile it helps with films that came without
+// one, but those of programs here always go first.
 func (q *Queue) Run(ctx context.Context) {
+	var stop func()
 	for ctx.Err() == nil {
-		x, wait := q.next()
+		x, wait, off := q.next()
+		if stop != nil && (x != nil || off) {
+			stop()
+			stop = nil
+		}
+		if off {
+			q.drop()
+		}
 		if x != nil {
 			q.work(ctx, x)
 			continue
+		}
+		if stop == nil && !off && q.Power != nil {
+			stop = q.helping(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -265,10 +296,25 @@ func (q *Queue) Run(ctx context.Context) {
 		case <-time.After(wait):
 		}
 	}
+	if stop != nil {
+		stop()
+	}
 }
 
-// next returns the film whose turn it is, or how long to wait for that.
-func (q *Queue) next() (*film, time.Duration) {
+// helping begins to help. The function it returns ends that, and waits until it has.
+func (q *Queue) helping(ctx context.Context) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		q.help(ctx)
+	}()
+	return func() { cancel(); <-done }
+}
+
+// next returns the film whose turn it is, or how long to wait for that. off says that no
+// small copies are wanted.
+func (q *Queue) next() (x *film, wait time.Duration, off bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	wait, busy := time.Hour, quiet-q.d.O.Quiet()
@@ -281,11 +327,11 @@ func (q *Queue) next() (*film, time.Duration) {
 			d = max(d, busy)
 		}
 		if d <= 0 {
-			return x, 0
+			return x, 0, false
 		}
 		wait = min(wait, d)
 	}
-	return nil, wait
+	return nil, wait, q.off
 }
 
 func (q *Queue) work(ctx context.Context, x *film) {
@@ -332,6 +378,13 @@ func (q *Queue) where(x *film) string {
 
 // find says where a film is now, and what.
 func (q *Queue) find(ctx context.Context, x *film) (link.Info, error) {
+	if l := x.lent; l != nil {
+		err := q.still(ctx, l)
+		q.mu.Lock()
+		x.path = l.Path
+		q.mu.Unlock()
+		return link.Info{Path: l.Path, Entry: l.Film}, err
+	}
 	p := q.where(x)
 	i, err := q.d.Where(ctx, p)
 	q.found(p, i)
@@ -386,14 +439,24 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 	if films.Raw(at) {
 		return at, cannot, fmt.Errorf("%w: %s", ErrUnknown, strings.ToLower(path.Ext(at)))
 	}
+	at, is, err = q.finish(ctx, x, f, i)
+	if no := why(err); no != "" && q.pairs() {
+		q.d.R.NoCopy(ctx, films.Of(i.Entry), no) // so that nobody fetches it, only to find out the same
+	}
+	return at, is, err
+}
+
+// finish does the rest once all of a film is on this computer.
+func (q *Queue) finish(ctx context.Context, x *film, f *os.File, i link.Info) (at string, is state, err error) {
+	at = i.Path
 	what, err := Look(ctx, q.tool, f)
-	if errors.Is(err, ErrUnknown) {
+	if errors.Is(err, ErrUnknown) || errors.Is(err, errMute) {
 		return at, cannot, err
 	} else if err != nil {
 		return at, waits, err
 	}
-	if what.Light() {
-		return at, drops, nil
+	if films.Light(i.Size, what.Length) {
+		return at, drops, errLight
 	}
 	if _, enough, err := q.has(ctx, i); final(err) {
 		return at, drops, err
@@ -403,7 +466,7 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 		return at, ready, nil
 	}
 	need := int64(what.Length.Seconds() * (most + most/4) / 8) // with its sound
-	if !q.d.Room(need) {
+	if !q.room(x, need) {
 		return at, q.full(), link.ErrFull
 	}
 	q.mu.Lock()
@@ -414,20 +477,17 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 		return at, cannot, errOften
 	}
 	q.news()
-	last, there := 0, time.Now()
+	there := time.Now() // then it was still there
 	defer os.Remove(q.made())
 	err = Make(ctx, q.tool, what, f, q.made(), films.Of(i.Entry).Mark(q.d.Upload(i)), func(part float64) {
-		n := int(part * 100)
-		if n == last {
-			return
-		}
-		last = n
-		q.mu.Lock()
-		x.part = part
-		q.mu.Unlock()
-		if _, is, known := q.d.Now(q.where(x)); is || !known {
+		q.step(x, part)
+		wait := gone
+		if x.lent != nil {
+			wait = atWork
+		} else if _, is, known := q.d.Now(q.where(x)); is || !known {
 			there = time.Now()
-		} else if time.Since(there) > gone {
+		}
+		if time.Since(there) > wait {
 			there = time.Now()
 			if _, err := q.find(ctx, x); final(err) {
 				q.mu.Lock()
@@ -435,9 +495,8 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 				q.mu.Unlock()
 			}
 		}
-		q.news()
 	})
-	if err != nil && !q.d.Room(need) {
+	if err != nil && !q.room(x, need) {
 		return at, q.full(), link.ErrFull
 	} else if err != nil {
 		return at, cannot, err
@@ -471,6 +530,29 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 		case <-time.After(pause):
 		}
 	}
+}
+
+// step says how much is done of the work on a film.
+func (q *Queue) step(x *film, part float64) {
+	q.mu.Lock()
+	was := x.part
+	x.part = part
+	q.mu.Unlock()
+	if int(100*part) != int(100*was) {
+		q.news()
+	}
+}
+
+// room reports whether there is room for a small copy with n bytes. For one of a film from
+// here, everything makes way that is not needed.
+func (q *Queue) room(x *film, n int64) bool {
+	if x.lent != nil {
+		return q.d.Left() >= n
+	}
+	if q.d.Left() < n {
+		q.drop()
+	}
+	return q.d.Room(n)
 }
 
 // full says how a film stands that there is no room for. As long as something is

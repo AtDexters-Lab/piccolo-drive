@@ -241,8 +241,10 @@ func (a *app) menu() (all []win.Item) {
 			add(win.Item{Text: s.Name, Do: folder})
 		}
 		add(win.Item{Text: s.Line()})
-		if p := s.Proxies(); p != "" {
-			add(win.Item{Text: p})
+		for _, p := range []string{s.Proxies(), s.Extra()} {
+			if p != "" {
+				add(win.Item{Text: p})
+			}
 		}
 		if line, which := s.NoProxies(); line != "" {
 			add(win.Item{Text: line + "…", Do: func() {

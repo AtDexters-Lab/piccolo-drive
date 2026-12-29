@@ -38,6 +38,21 @@ func TestLine(t *testing.T) {
 	}
 }
 
+func TestExtra(t *testing.T) {
+	for _, x := range []struct {
+		extra small.Extra
+		want  string
+	}{
+		{small.Extra{}, ""},
+		{small.Extra{Path: "/Day 1/C0001.MP4", Loads: true, Part: .129}, "Fetching C0001.MP4 to make a proxy, 12%"},
+		{small.Extra{Path: "/Day 1/C0001.MP4", Part: .4}, "Making a proxy of C0001.MP4, 40%"},
+	} {
+		if got := (Disk{Small: small.Status{Extra: x.extra}}).Extra(); got != x.want {
+			t.Errorf("%q, want %q", got, x.want)
+		}
+	}
+}
+
 func TestProxies(t *testing.T) {
 	const end = "\nThe films themselves are on the disk like all others."
 	unknown := fmt.Errorf("%w: .r3d", small.ErrUnknown)

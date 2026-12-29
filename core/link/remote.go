@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/direct"
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 )
 
@@ -361,6 +362,30 @@ func (r *Remote) Abandon(ctx context.Context, id string, unfinished bool) error 
 		p += "?unfinished=1"
 	}
 	return r.ask(ctx, askWait, "DELETE", p, nil, nil)
+}
+
+// Lacking asks for a film that has no small copy and has at most so many bytes. Its path
+// is empty if there is none, or if this computer is not in the same home as the disk.
+func (r *Remote) Lacking(ctx context.Context, room int64) (l wire.Landed, err error) {
+	err = r.ask(ctx, askWait, "POST", "/v1/film", url.Values{"room": {strconv.FormatInt(room, 10)}}, &l)
+	return
+}
+
+// StillLacking says that this computer is at work on such a film, and returns where that
+// is now. It has gone if it needs no small copy any more.
+func (r *Remote) StillLacking(ctx context.Context, p, ver string) (l wire.Landed, err error) {
+	err = r.ask(ctx, askWait, "POST", "/v1/film", url.Values{"p": {p}, "v": {ver}}, &l)
+	return
+}
+
+// GiveBack says that this computer could not make a small copy of such a film.
+func (r *Remote) GiveBack(ctx context.Context, ver string) error {
+	return r.ask(ctx, askWait, "POST", "/v1/film", url.Values{"v": {ver}, "bad": {"1"}}, nil)
+}
+
+// NoCopy says that films with this content are to have no small copy, and why.
+func (r *Remote) NoCopy(ctx context.Context, content films.ID, why string) error {
+	return r.ask(ctx, askWait, "POST", "/v1/film", url.Values{"none": {content.String()}, "why": {why}}, nil)
 }
 
 // patience cancels a transfer when nothing has moved for a while.

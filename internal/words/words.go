@@ -89,10 +89,27 @@ func (d Disk) Proxies() string {
 	case s.All == s.Ready:
 		return fmt.Sprintf("%d proxies are ready", s.All)
 	case s.All == 1 && s.Now != "":
-		return fmt.Sprintf("Making a proxy of %s, %d%%", Short(path.Base(s.Now), 40), int(100*s.Part))
+		return making(s.Now, s.Part)
 	default:
 		return fmt.Sprintf("Proxies: %d of %d ready", s.Ready, s.All)
 	}
+}
+
+// Extra says what this computer does for a film that somebody has put on the disk without
+// a small copy.
+func (d Disk) Extra() string {
+	switch x := d.Small.Extra; {
+	case x.Path == "":
+		return ""
+	case x.Loads:
+		return fmt.Sprintf("Fetching %s to make a proxy, %d%%", Short(path.Base(x.Path), 40), int(100*x.Part))
+	default:
+		return making(x.Path, x.Part)
+	}
+}
+
+func making(p string, part float64) string {
+	return fmt.Sprintf("Making a proxy of %s, %d%%", Short(path.Base(p), 40), int(100*part))
 }
 
 // NoProxies says how many films cannot have one, if there are any, and which and
