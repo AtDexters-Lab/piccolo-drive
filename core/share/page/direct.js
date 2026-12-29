@@ -78,7 +78,7 @@ window.DirectLine = (base, lookup, who, tell) => {
       let t = 0; const later = () => { clearTimeout(t); if (!ch && my.localDescription.sdp !== my.told) t = setTimeout(() => pc === my && say(my, id).catch(() => {}), 100); };
       my.onicecandidate = later; later();
       won = await within(2000, my.opened);
-      if (!won && Date.now() - tried > 6e5 && pc === my && / typ srflx /.test(my.told) && !/^a=piccolo:changes/m.test(sdp)) won = await withMany(my, id);
+      if (!won && Date.now() - tried > 6e5 && pc === my && / typ srflx /.test(my.told) && !/^a=piccolo:(changes|usual)/m.test(sdp)) won = await withMany(my, id);
       won ||= await within(10000, my.opened);
     } catch { }
     if (pc !== my) return my?.close(), won?.close();
@@ -129,8 +129,9 @@ window.DirectLine = (base, lookup, who, tell) => {
     } catch { port.postMessage({ no: true }); }
   };
   /* soon waits a moment for a line that is about to open, and for the worker. Where the first try did not work,
-     nobody waits for the next one. */
+     nobody waits for the next one, and nobody waits at all where films cannot use the line. */
   const soon = async ms => {
+    if (hopeless) return;
     const end = Date.now() + ms, left = to => new Promise(ok => { hopes.push(ok); setTimeout(ok, to - Date.now()); });
     for (;;) {
       const to = on ? hopeless || WORKER.controller ? 0 : end : Math.min(end, until); if (Date.now() >= to) break;

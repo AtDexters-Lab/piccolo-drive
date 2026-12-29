@@ -211,6 +211,9 @@ func (d *Disk) Open(ctx context.Context, p string, write bool, class int) (*Hand
 // free returns the place for a new file as it is really written, if there is
 // nothing yet.
 func (d *Disk) free(ctx context.Context, p string) (string, error) {
+	if d.ReadOnly() {
+		return "", notYours(p)
+	}
 	d.T.StillVacate(p)
 	dir, name := path.Split(path.Clean(p))
 	real, e, err := d.T.Find(ctx, path.Clean(dir))

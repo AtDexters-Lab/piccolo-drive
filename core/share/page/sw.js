@@ -23,7 +23,7 @@ const answer = async (e, path) => {
       for (;;) {
         const b = await piece.next(); if (b) { at += b.length; return c.enqueue(b); }
         if (at > end) return c.close();
-        piece = await direct(page, path, at, end) || await usual(r, at, end);
+        piece = await direct(page, path, at, end); if (piece?.status !== 206) { piece?.stop(); piece = await usual(r, at, end); }
       }
     },
     cancel() { piece.stop(); },

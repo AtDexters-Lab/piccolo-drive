@@ -186,3 +186,72 @@ func TestOneAfterAnother(t *testing.T) {
 	defer h.mu.RUnlock()
 	t.Logf("%d doors are open for %d colleagues", len(h.spares), len(all))
 }
+
+// TestForStrangers is about a link that everybody can have. The usual way is
+// open, and neither end opens many ports.
+func TestForStrangers(t *testing.T) {
+	t.Parallel()
+	w := newWorld()
+	h, _ := begin(t, w, "HQ-A", "", hello)
+	h.Strangers()
+	time.Sleep(60 * time.Millisecond)
+	var mu sync.Mutex
+	asked := map[Part]int{}
+	come := func(from string, wait time.Duration) error {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		l, err := reach(ctx, w.add(from, ""), names(lookups)(), func(ctx context.Context, id, offer string, part Part) (string, error) {
+			mu.Lock()
+			asked[part]++
+			mu.Unlock()
+			return through(h)(ctx, id, offer, part)
+		}, &vain{})
+		if err == nil {
+			l.Close()
+		}
+		return err
+	}
+	if err := come("H-", 10*time.Second); err != nil {
+		t.Errorf("the usual way: %v", err)
+	}
+	if err := come("H-A", 6*time.Second); err == nil {
+		t.Error("this network needs many ports")
+	}
+	mu.Lock()
+	if asked[Usual] == 0 || asked[Opens] > 0 || asked[Tries] > 0 {
+		t.Errorf("%v", asked)
+	}
+	mu.Unlock()
+
+	e, err := newEnd(w.add("C", ""), names(lookups), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.close()
+	e.stand()
+	e.find(context.Background())
+	e.known(context.Background())
+	offer := func(part Part) error {
+		p := e.newPeer(random(12))
+		_, err := h.Offer(context.Background(), p.id, "", p.words("0", p.mine()), part)
+		return err
+	}
+	for _, part := range []Part{Opens, Tries} {
+		if err := offer(part); err != errUsual {
+			t.Errorf("%s: %v", part, err)
+		}
+	}
+	in := 0
+	for range 3 * mostStrangers {
+		switch err := offer(Usual); err {
+		case nil:
+			in++
+		case ErrFull:
+		default:
+			t.Fatal(err)
+		}
+	}
+	if in == 0 || in > mostStrangers {
+		t.Errorf("%d are trying at the same time", in)
+	}
+}

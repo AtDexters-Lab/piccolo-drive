@@ -338,7 +338,11 @@ func (a *app) changed(x *disk) {
 		}
 		folder := func() { a.openAt(x.place.Path("/")) }
 		folder()
-		a.tray.Say(s.Name+" is ready", "It is in File Explorer, on drive "+a.drive.letter+"\nWhat you save there is sent to the disk by itself.", folder)
+		more := "What you save there is sent to the disk by itself."
+		if a.shelf.ReadOnly(x.place.Path("/")) {
+			more = "You can open and copy its files."
+		}
+		a.tray.Say(s.Name+" is ready", "It is in File Explorer, on drive "+a.drive.letter+"\n"+more, folder)
 	case s.Err != nil:
 		a.first = nil
 		a.drop(x, func() { a.failed(s.Err) })
@@ -379,9 +383,10 @@ func (a *app) connect(given string) {
 		Button:  "Connect",
 		Do:      a.tryLink,
 	}
-	if len(a.disks) == 0 {
+	if len(a.disks) == 0 || a.set.Name == "" {
 		p.Fields = append(p.Fields, win.Field{Label: "Your name", Value: a.set.Name, Hint: "The others see it next to the files you add."})
-	} else {
+	}
+	if len(a.disks) > 0 {
 		p.Heading, p.Text = "Connect another disk", "It gets its own folder in "+a.driveName()+"."
 	}
 	if a.card != nil {
@@ -402,10 +407,6 @@ func (a *app) tryLink(v []string) {
 	l := words.Link(v[0])
 	if _, err := link.Dial(l, name, a.set.Device); err != nil {
 		a.card.Trouble(words.Excuse(link.ErrLink))
-		return
-	}
-	if name == "" {
-		a.card.Trouble("Type your name, so the others know whose files these are.")
 		return
 	}
 	a.card.Busy("Connecting…", "Looking for the disk…")
@@ -430,6 +431,10 @@ func (a *app) tryLink(v []string) {
 func (a *app) found(h wire.Hello, l string, err error) {
 	if err != nil {
 		a.card.Trouble(words.Excuse(err))
+		return
+	}
+	if a.set.Name == "" && !h.ReadOnly {
+		a.card.Trouble("Type your name, so the others know whose files these are.")
 		return
 	}
 	use := func() {
@@ -518,8 +523,14 @@ func (a *app) event(x *disk, e link.Event) {
 
 // refused explains why Windows says that somebody needs permission.
 func (a *app) refused(why winfs.Why, p string) {
-	if len(a.disks) == 0 || time.Since(a.last[p]) < 8*time.Second {
+	lately := func(x string) bool { return time.Since(a.last[x]) < 8*time.Second }
+	if len(a.disks) == 0 || lately(p) {
 		return
+	}
+	for x := range a.last {
+		if path.Dir(x) == p && lately(x) {
+			return // it is about something in this folder
+		}
 	}
 	if len(a.last) > 200 {
 		clear(a.last)
@@ -530,6 +541,8 @@ func (a *app) refused(why winfs.Why, p string) {
 	switch {
 	case why == winfs.OnlyDisks:
 		a.tray.Say("Open a disk first", "This drive only holds the folders of the disks. Put your files into one of them, for example “"+a.disks[0].place.Name()+"”.", nil)
+	case why == winfs.OnlyLook:
+		a.tray.Say("Nothing can be added to “"+words.Short(disk, 40)+"”", "You can open and copy its files. With this link nobody can add or change anything.", nil)
 	case rest == "":
 		a.tray.Say(name+" is a whole disk", "It cannot be deleted or renamed here. To take it out of this drive, click the Piccolo icon next to the clock with the right mouse button.", nil)
 	default:

@@ -200,6 +200,14 @@ func (s *Server) entry(rel string, fi fs.FileInfo) wire.Entry {
 	if !e.Dir && e.Ver == "" {
 		e.Ver = version(rel, fi)
 	}
+	return s.shown(e)
+}
+
+// shown leaves out what people do not see with their link.
+func (s *Server) shown(e wire.Entry) wire.Entry {
+	if s.ReadOnly {
+		e.Added, e.By = false, ""
+	}
 	return e
 }
 
@@ -215,7 +223,7 @@ func (s *Server) stat(rel string) (wire.Entry, error) {
 	fi, err := s.root.Stat(rel)
 	if err != nil {
 		if a := s.arrivals.at(rel); a != nil {
-			return a.entry(), nil
+			return s.shown(a.entry()), nil
 		}
 		return wire.Entry{}, translate(err, outside(rel))
 	}
@@ -281,7 +289,7 @@ func (s *Server) list(who person, rel string) (wire.Listing, error) {
 		seen[e.Name] = true
 	}
 	for _, a := range s.arrivals.in(rel) {
-		if e := a.entry(); !seen[e.Name] {
+		if e := s.shown(a.entry()); !seen[e.Name] {
 			out.Entries = append(out.Entries, e)
 			seen[e.Name] = true
 		}

@@ -75,6 +75,7 @@ img,video{display:block}
 .search input{flex:1;height:100%;border:0;background:none;outline:0;font-size:16px;appearance:none}
 .search input::placeholder{color:var(--soft);opacity:1}
 .faces{margin-left:auto;display:flex;padding-left:8px}
+.look #faces,.look #add,.look #fab,.look .room{display:none} /* a link only for looking */
 .faces li{width:32px;height:32px;margin-left:-6px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:13px;color:#fff;background:#3f6473;box-shadow:0 0 0 2px var(--ground)}
 .faces li:nth-child(2){background:#7a5a78}.faces li:nth-child(3){background:#4f6d50}.faces li:nth-child(4){background:#8a5a3c}
 

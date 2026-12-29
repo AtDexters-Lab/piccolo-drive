@@ -41,6 +41,8 @@
   const jobs = new Map(), guesses = new Map(); // files on their way from here, and what we know about them already
   const DISK = JSON.parse($('data').textContent) || { disk: document.title, start: '/', dirs: [] };
   let { epoch = '', seq = 0, size: total = 0, free = 0 } = DISK;
+  const LOOK = !!DISK.readOnly, WHOLE = DISK.whole || Infinity; // a link only for looking, and the largest file somebody can download
+  if (LOOK) { me = ''; app.classList.add('look'); }
   const KINDS = { video: /^(mov|mp4|m4v|mkv|webm|avi|mxf|mts|r3d|braw)$/, picture: /^(jpe?g|png|webp|gif|avif|heic|tiff?|psd|ai|exr|dng)$/, sound: /^(wav|mp3|aac|m4a|ogg|aif+|flac)$/, project: /^(aep|prproj|drp|fcpbundle|c4d|blend)$/, pages: /^pdf$/, text: /^(txt|md|srt|csv)$/ };
   const PLAYS = { video: /^(mp4|m4v|mov|webm)$/, sound: /^(mp3|m4a|aac|wav|flac|ogg)$/, picture: /^(jpe?g|png|webp|gif|avif)$/, pages: /^pdf$/ };
   const PROGRAMS = { aep: 'After Effects', prproj: 'Premiere Pro', drp: 'DaVinci Resolve', fcpbundle: 'Final Cut Pro', c4d: 'Cinema 4D', blend: 'Blender' };
@@ -214,7 +216,7 @@
     const p = pic(n); p.onclick = () => n !== here && go(n);
     const dl = el('dl'); for (const [k, v] of rows(n)) dl.append(el('dt', '', k), el('dd', '', v));
     const play = n.kind === 'video' || n.kind === 'sound', shut_ = button('icon', 'close', '', () => info(false)); shut_.setAttribute('aria-label', 'Close details');
-    d.replaceChildren(el('header', '', 'Details', shut_), p, el('h2', '', n.name), dl, n.dir ? '' : el('div', 'acts', button('solid', play ? 'play' : null, play ? 'Play' : 'Open', () => go(n)), button('soft', 'get', `Download, ${bytes(n.size)}`, () => get(n)), n.look.small && button('soft', 'get', `Download small copy, ${bytes(n.look.small)}`, () => get(n, true)) || ''));
+    d.replaceChildren(el('header', '', 'Details', shut_), p, el('h2', '', n.name), dl, n.dir ? '' : el('div', 'acts', button('solid', play ? 'play' : null, play ? 'Play' : 'Open', () => go(n)), n.size <= WHOLE && button('soft', 'get', `Download, ${bytes(n.size)}`, () => get(n)), n.look.small && button('soft', 'get', `Download small copy, ${bytes(n.look.small)}`, () => get(n, true)) || ''));
   };
   const info = yes => { $('details').hidden = !yes; $('info').setAttribute('aria-pressed', yes); drawDetails(); };
 
@@ -230,7 +232,7 @@
   $('menu').onkeydown = e => { const b = [...$('menu').querySelectorAll('button')], i = b.indexOf(document.activeElement); if (e.key === 'ArrowDown') b[(i + 1) % b.length].focus(); else if (e.key === 'ArrowUp') b[(i + b.length - 1) % b.length].focus(); else if (e.key === 'Escape') shut(); else return; e.preventDefault(); e.stopPropagation(); };
   const fileMenu = (n, x, y, right) => { const play = n.kind === 'video' || n.kind === 'sound'; menu(x, y, [
     [n.dir ? 'folder' : play ? 'play' : 'full', !n.dir && play ? 'Play' : 'Open', () => go(n)],
-    !n.dir && ['get', 'Download', () => get(n), bytes(n.size)],
+    !n.dir && n.size <= WHOLE && ['get', 'Download', () => get(n), bytes(n.size)],
     !n.dir && n.look.small && ['get', 'Download small copy', () => get(n, true), bytes(n.look.small)],
     ['link', phone() && navigator.share ? 'Share link to this' : 'Copy link to this', () => share(n)],
     ['info', 'Details', () => { pick(n); info(true); }],
@@ -264,11 +266,11 @@
     box(false, !!again, el('div', 'which', el('span', 'body', svg('disk'), el('i', 'lamp'))), head(again ? 'Your name' : `Open ${DISK.disk}`), el('p', '', 'Others who are on this disk will see your name.'), form);
   };
   const useBox = () => {
-    const how = 'There it looks like a drive of your own: you open its files in your own programs, and save your work beside them.';
-    if (!WINDOWS) return box(false, true, head('On a Windows computer'), el('p', '', `Open this link there to have ${DISK.disk} in File Explorer. ${how}`), el('p', '', 'Here you can look at the files, play the films and download everything.'), el('div', 'acts', button('soft', null, 'Not now', unbox), button('solid', 'link', phone() && navigator.share ? 'Share link' : 'Copy link', () => { unbox(); share(); })));
+    const how = `There it looks like a drive of your own: you open its files in your own programs${LOOK ? '' : ', and save your work beside them'}.`;
+    if (!WINDOWS) return box(false, true, head('On a Windows computer'), el('p', '', `Open this link there to have ${DISK.disk} in File Explorer. ${how}`), el('p', '', `Here you can look at the files${WHOLE < Infinity ? ' and play the films' : ', play the films and download everything'}.`), el('div', 'acts', button('soft', null, 'Not now', unbox), button('solid', 'link', phone() && navigator.share ? 'Share link' : 'Copy link', () => { unbox(); share(); })));
     const line = (name, text, cls) => el('p', cls || '', svg(name), text), some = order(start.items || []).slice(0, 4);
     box(true, true, el('div', 'mini', el('div', '', line('screen', 'This PC'), line('disk', DISK.disk, 'on')), el('div', '', ...some.map(n => line(n.dir ? 'folder' : 'full', n.name)))),
-      head(`Open ${DISK.disk} in File Explorer`), el('p', '', `${how} What is on the disk already can’t be changed or deleted.`), el('p', '', 'This needs our app, Piccolo Drive.' + (DISK.app ? '' : ' If nothing opens, it is not on this computer yet.')),
+      head(`Open ${DISK.disk} in File Explorer`), el('p', '', `${how} ${LOOK ? 'Nothing on it can be changed' : 'What is on the disk already can’t be changed'} or deleted.`), el('p', '', 'This needs our app, Piccolo Drive.' + (DISK.app ? '' : ' If nothing opens, it is not on this computer yet.')),
       el('div', 'acts', DISK.app ? button('soft', null, 'Get the app', getApp) : button('soft', null, 'Not now', unbox), button('solid', 'screen', 'Open in File Explorer', e => { e.currentTarget.disabled = true; openApp().then(ok => ok || !DISK.app ? unbox() : getApp()); })));
   };
   const appLink = () => link() + (DISK.key ? '#' + DISK.key : ''); // by its key our app knows the disk from anything that poses as it
@@ -297,7 +299,7 @@
   let pushed = false; // the folder is one step back
   const go = n => { if (n.dir && query) still(); const h = '#' + encode(n.path); if (location.hash === h) return route(); if (!n.dir && view.hidden) pushed = n.up === here; location.hash = h; };
   const placeOf = hash => { try { const p = hash.slice(1).split('/').map(decodeURIComponent).join('/'); return p[0] === '/' ? p.replace(/(.)\/+$/, '$1') : ''; } catch { return ''; } };
-  let moves = 0;
+  let moves = 0, been = false; // in a folder
   const route = async () => {
     const my = ++moves, path = placeOf(location.hash) || !me && DISK.first || start.path; let n = all.get(path);
     if (!n || n.dir && !n.items) {
@@ -313,7 +315,7 @@
     }
     const folder = n.dir ? n : n.up, moved = folder !== here;
     if (moved) { here = folder; picked = null; }
-    if (n.dir) { closeView(); draw(); if (moved) list.scrollTop = 0; if (!me && $('over').hidden) askName(); } else { if (moved) draw(); showView(n); }
+    if (n.dir) { closeView(); draw(); if (moved) list.scrollTop = 0; been = true; if (!me && !LOOK && $('over').hidden) askName(); } else { if (moved) draw(); showView(n); }
     ahead(folder);
   };
   /* What is right inside the folders here is asked for now, so the next click needs no trip to the disk. */
@@ -357,15 +359,16 @@
     const p = await proxy(n);
     return [p && whole(p), own].filter(Boolean);
   };
+  const instead = n => n.size <= WHOLE ? 'Download it, or open it in your own program.' : WINDOWS ? 'Open the disk in File Explorer, and your own programs can.' : 'It is too big to download with this link.';
   const cannot = (n, title, text) => {
-    const c = el('div', 'card', el('div', 'doc', ext(n)), el('h3', '', title), el('p', '', text), el('div', 'acts', WINDOWS && button('solid', 'screen', 'Open in File Explorer', useBox), button('soft', 'get', `Download, ${bytes(n.size)}`, () => get(n))));
+    const c = el('div', 'card', el('div', 'doc', ext(n)), el('h3', '', title), el('p', '', text), el('div', 'acts', WINDOWS && button('solid', 'screen', 'Open in File Explorer', useBox), n.size <= WHOLE && button('soft', 'get', `Download, ${bytes(n.size)}`, () => get(n))));
     if (n.kind !== 'project') c.firstChild.classList.add('plain');
     $('player').hidden = true; $('bigplay').hidden = true; waiting(false); stage.replaceChildren(c);
   };
   const showView = async n => {
     $('toast').hidden = true; // it would cover the film
     const again = shown !== n; if (again) stopMedia(); shown = n; view.hidden = false; $('shell').inert = true; $('menu').hidden = true; document.title = n.name;
-    $('vname').textContent = n.name; vfacts(); $('vopen').hidden = !!me; // somebody new has not seen yet that there is a disk behind it
+    $('vname').textContent = n.name; vfacts(); $('vopen').hidden = LOOK ? been : !!me; $('vget').hidden = n.size > WHOLE && !n.look.small; // somebody new has not seen yet that there is a disk behind it
     const files = showing().filter(k => !k.dir), i = files.indexOf(n); $('vprev').hidden = i <= 0; $('vnext').hidden = i < 0 || i === files.length - 1; view.files = files;
     if (!again) return;
     const l = n.look; stage.replaceChildren(); $('player').hidden = true; $('bigplay').hidden = true; waiting(false);
@@ -374,11 +377,11 @@
     if (!line.worker) { waiting(true); await line.soon(2500); if (shown !== n) return; waiting(false); }
     if (n.kind === 'video' || n.kind === 'sound') {
       waiting(true); const from = await sources(n); if (shown !== n) return;
-      if (!from.length) return cannot(n, 'There is no small copy of this yet', 'Browsers cannot play this kind of file. Download it, or open it in your own program.');
+      if (!from.length) return cannot(n, 'There is no small copy of this yet', 'Browsers cannot play this kind of file. ' + instead(n));
       $('player').hidden = false; play(n, from);
     } else if (n.kind === 'picture' && (has(n, 'p') || l.src || PLAYS.picture.test(ext(n)))) {
       const i = photo(l.src || (has(n, 'p') ? small(n, 'p.jpg') : whole(n))); waiting(true);
-      i.onload = () => waiting(false); i.onerror = () => shown === n && cannot(n, 'This picture does not open here', 'Download it, or open it in your own program.'); stage.append(i);
+      i.onload = () => waiting(false); i.onerror = () => shown === n && cannot(n, 'This picture does not open here', instead(n)); stage.append(i);
     } else if (n.kind === 'pages' && l.pages && has(n, 'b')) {
       const p = el('div', 'pages'); for (let k = 1; k <= l.pages; k++) { const im = photo(small(n, `b-${String(k).padStart(2, '0')}.jpg`)); im.loading = 'lazy'; im.alt = `Page ${k}`; if (l.w) im.style.aspectRatio = `${l.w}/${l.h}`; p.append(im); } p.tabIndex = 0; stage.append(p);
     } else if (n.kind === 'text' && n.size < 2e6) {
@@ -389,7 +392,7 @@
         if (shown !== n) return; p.textContent = t.replace(/\r\n?/g, '\n'); waiting(false); stage.replaceChildren(p);
       } catch { if (shown === n) cannot(n, 'This file does not open here', 'Download it to read it.'); }
     } else if (n.kind === 'project') { const its = PROGRAMS[ext(n)] || 'its own program'; cannot(n, l.format || 'A project file', `It opens in ${its}. ${WINDOWS ? 'With the disk in File Explorer you can work on it right from there.' : 'On a Windows computer you can work on it right from this disk.'}`); }
-    else cannot(n, l.format || 'This opens on your computer', 'Browsers cannot show this kind of file. Download it, or open it in your own program.');
+    else cannot(n, l.format || 'This opens on your computer', 'Browsers cannot show this kind of file. ' + instead(n));
   };
   const poster = n => has(n, 'p') ? small(n, 'p.jpg') : thumb(n);
   const play = (n, from) => {
@@ -403,7 +406,7 @@
     let kept = 0;
     media.onerror = async () => {
       const m = media, at = m.currentTime || kept; if (!m || shown !== n) return;
-      if (m.error?.code === 4 && !at) { if (++k < from.length) { m.src = from[k]; m.play().catch(() => {}); return; } return cannot(n, 'This film does not play here', 'Browsers know only some kinds of video. Download it, or open it in your own program.'); }
+      if (m.error?.code === 4 && !at) { if (++k < from.length) { m.src = from[k]; m.play().catch(() => {}); return; } return cannot(n, 'This film does not play here', 'Browsers know only some kinds of video. ' + instead(n)); }
       kept = at; waiting(true); await rest(1500); if (media !== m) return; // the line broke: go on from there
       m.src = from[k]; m.currentTime = kept; m.play().catch(() => {});
     };
@@ -422,7 +425,7 @@
   const step = d => { const f = view.files, k = f[f.indexOf(shown) + d]; if (k) swap(k); };
   $('vopen').textContent = `Open ${DISK.disk}`; $('vback').onclick = $('vopen').onclick = leave; $('vprev').onclick = () => step(-1); $('vnext').onclick = () => step(1); $('pp').onclick = toggle;
   $('vfinder').onclick = useBox; $('vget').onclick = () => {
-    const n = shown, r = $('vget').getBoundingClientRect(); if (!n.look.small) return get(n);
+    const n = shown, r = $('vget').getBoundingClientRect(); if (!n.look.small || n.size > WHOLE) return get(n, n.size > WHOLE);
     menu(r.right, r.bottom + 6, [['get', 'Small copy', () => get(n, true), bytes(n.look.small)], ['get', 'Original', () => get(n), bytes(n.size)]], true);
   };
   $('mute').onclick = () => { if (media) { media.muted = !media.muted; $('mute').firstChild.firstChild.setAttribute('href', media.muted ? '#i-mute' : '#i-loud'); } };
@@ -658,10 +661,10 @@
       }
     }
   };
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && me && Date.now() - heard > 26000) listen(); });
-  addEventListener('online', () => me && listen());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && (me || LOOK) && Date.now() - heard > 26000) listen(); });
+  addEventListener('online', () => (me || LOOK) && listen());
 
   new ResizeObserver(() => { const p = phone(); if (p !== app.wasPhone) { app.wasPhone = p; if (!store.get('view')) view_ = p ? 'list' : 'grid'; draw(); } }).observe(app);
   if (location.hash && !placeOf(location.hash)) history.replaceState(null, '', location.pathname); // that part is for our app
-  faces(); route(); if (me) listen(); // the name is asked for when somebody comes to the folders
+  faces(); route(); if (me || LOOK) listen(); // the name is asked for when somebody comes to the folders
 })();

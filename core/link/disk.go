@@ -30,6 +30,9 @@ type Info struct {
 	wire.Entry
 }
 
+// ReadOnly reports whether nothing can be added to the disk with this link.
+func (d *Disk) ReadOnly() bool { return d.T.Hello().ReadOnly }
+
 // Mine reports whether it may be changed and deleted.
 func (i Info) Mine() bool { return i.Added }
 
@@ -180,6 +183,9 @@ func (d *Disk) Truncate(ctx context.Context, p string, size int64) error {
 }
 
 func (d *Disk) Mkdir(ctx context.Context, p string) error {
+	if d.ReadOnly() {
+		return notYours(p)
+	}
 	dir, name := path.Split(path.Clean(p))
 	real, _, err := d.T.Find(ctx, path.Clean(dir))
 	if err != nil {

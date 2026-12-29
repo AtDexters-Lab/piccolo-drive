@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	mostVisitors = 100
-	mostSeekers  = 100              // who have found no way yet
-	mostLines    = 300              // of browsers that try with many, see many.go
-	silence      = 30 * time.Second // then a visitor is gone
+	mostVisitors  = 100
+	mostSeekers   = 100              // who have found no way yet
+	mostStrangers = 24               // the same, see Strangers
+	mostLines     = 300              // of browsers that try with many, see many.go
+	silence       = 30 * time.Second // then a visitor is gone
 )
 
 // Host has the doors, and the visitors who came through them.
@@ -41,6 +42,12 @@ func newHost(n network, serve http.Handler, lookup func() []string) (*Host, erro
 	}
 	return &Host{end: e, serve: serve, ids: map[string]*peer{}}, nil
 }
+
+// Strangers is for a link that everybody can have. Fewer visitors look for a way
+// at the same time, and only the usual one: with the others the tables of the
+// routers at home get full, and everybody there needs those. Nobody hears of our
+// address in there either.
+func (h *Host) Strangers() { h.usual = true }
 
 // Lookup returns the servers that visitors ask where they are seen.
 func (h *Host) Lookup() []string { return h.lookup() }
@@ -79,7 +86,10 @@ func (h *Host) round(ctx context.Context, n int) {
 	h.tidy()
 }
 
-var ErrFull = errors.New("too many visitors at the same time")
+var (
+	ErrFull  = errors.New("too many visitors at the same time")
+	errUsual = errors.New("only the usual way is open here")
+)
 
 // Part is what the box shall do so that a visitor finds a way.
 type Part string
@@ -94,6 +104,9 @@ const (
 // it takes more addresses of the same visitor. If who is not empty, the log
 // speaks of the visitor by it, and says the address.
 func (h *Host) Offer(ctx context.Context, id, who, sdp string, part Part) (string, error) {
+	if h.usual && part != Usual {
+		return "", errUsual
+	}
 	o, err := readOffer(sdp)
 	if err != nil {
 		return "", err
@@ -141,6 +154,9 @@ func (h *Host) enter(v *peer) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	visitors, seekers, most := 0, 0, mostSeekers
+	if h.usual {
+		most = mostStrangers
+	}
 	for _, x := range h.ids {
 		if x.there() {
 			visitors++
@@ -179,7 +195,7 @@ func (p *peer) places() []place {
 		}
 		for i, s := range d.spots() {
 			all = append(all, place{s, "srflx", 65000 - 1000*int(d.kind) - i})
-			if slices.ContainsFunc(p.far.Load().addrs, func(a netip.AddrPort) bool { return a.Addr() == s.Addr() }) {
+			if !e.usual && slices.ContainsFunc(p.far.Load().addrs, func(a netip.AddrPort) bool { return a.Addr() == s.Addr() }) {
 				p.home = true
 			}
 		}
@@ -329,6 +345,9 @@ func (p *peer) how() string {
 }
 
 type visitor struct{} // finds the peer in what a request brings along
+
+// Visitor tells those apart who have come straight to the box. It is nil for others.
+func Visitor(ctx context.Context) any { return ctx.Value(visitor{}) }
 
 // AtHome reports whether a request has come straight from a computer in the same home,
 // so that nothing they send each other uses anybody's internet line.

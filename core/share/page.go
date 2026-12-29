@@ -103,9 +103,13 @@ func guardedPage(w http.ResponseWriter) {
 
 // sorry is for everybody without the right link.
 func sorry(w http.ResponseWriter, r *http.Request) {
+	excuse(w, http.StatusNotFound, "This link does not work any more", "Perhaps a part of it got lost on the way. Copy all of it from the message, or ask the person who sent it for a new one.")
+}
+
+func excuse(w http.ResponseWriter, code int, title, text string) {
 	all, at := assets()
 	guardedPage(w)
-	reply(w, http.StatusNotFound, nil, bytes.ReplaceAll(all["sorry.html"].plain, []byte("{{a}}"), []byte(at)))
+	reply(w, code, nil, []byte(strings.NewReplacer("{{a}}", at, "{{title}}", title, "{{text}}", text).Replace(string(all["sorry.html"].plain))))
 }
 
 // byLink answers everything below /d/ and the key.
@@ -133,16 +137,19 @@ func (s *Server) byLink(inner http.Handler) http.HandlerFunc {
 // it can show something.
 type opening struct {
 	wire.Hello
-	Key   string  `json:"key,omitempty"` // how our app recognises the disk
-	App   string  `json:"app,omitempty"` // where it can be had
-	Start string  `json:"start"`         // the folder it begins with
+	Key   string  `json:"key,omitempty"`   // how our app recognises the disk
+	App   string  `json:"app,omitempty"`   // where it can be had
+	Whole int64   `json:"whole,omitempty"` // the largest file that can be downloaded, if there is a limit
+	Start string  `json:"start"`           // the folder it begins with
 	First string  `json:"first,omitempty"`
 	Dirs  []sight `json:"dirs"`
 }
 
-func (s *Server) opening(who person) opening {
-	size, free := space(s.dir)
-	o := opening{Hello: wire.Hello{Disk: s.name, DiskID: s.id, Epoch: s.epoch, Seq: s.feed.now(), Size: size, Free: free}, Key: s.Key, App: s.App, Start: "/"}
+func (s *Server) opening(who person, r *http.Request) opening {
+	o := opening{Hello: s.greeting(r), Key: s.Key, App: s.App, Start: "/"}
+	if s.Public != nil {
+		o.Whole = s.Public.whole
+	}
 	top, err := s.list(who, ".")
 	if err != nil {
 		return o // the page asks again
@@ -180,6 +187,14 @@ var goodHost = regexp.MustCompile(`^[A-Za-z0-9.:-]{1,253}$`)
 // getPage sends the page. The first part goes out before the disk is asked:
 // it may be asleep, and until it answers the browser can fetch the rest.
 func (s *Server) getPage(who person, w http.ResponseWriter, r *http.Request) error {
+	switch s.Public.why() {
+	case whyFull:
+		excuse(w, http.StatusServiceUnavailable, "This disk has too many visitors right now", "Please try again later.")
+		return nil
+	case whyBusy:
+		excuse(w, http.StatusServiceUnavailable, "Somebody is working on this disk right now", "Visitors can look at it again afterwards. Please try again in a few minutes.")
+		return nil
+	}
 	all, at := assets()
 	card, title, about := "", s.name, "Open it to browse the folders and play the films."
 	if s.first() {
@@ -209,9 +224,7 @@ func (s *Server) getPage(who person, w http.ResponseWriter, r *http.Request) err
 		return nil
 	}
 	flush()
-	o := s.opening(who)
-	o.Lookup = s.lookup(r)
-	b, err := json.Marshal(o) // it writes < as \u003c
+	b, err := json.Marshal(s.opening(who, r)) // it writes < as \u003c
 	if err != nil {
 		b = []byte("null")
 	}

@@ -50,6 +50,8 @@ type Hello struct {
 	// package films, and that it names films that have none. Older ones do not, and
 	// then our app does what it can.
 	Pairs bool `json:"pairs,omitempty"`
+	// ReadOnly says that with this link everything can be opened and nothing changed.
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 // Entry is one file or folder.

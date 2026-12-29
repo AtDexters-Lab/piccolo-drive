@@ -48,6 +48,13 @@ type Server struct {
 	// Visitors says that the log names visitors and their addresses.
 	Visitors bool
 
+	// ReadOnly is for a link with which people can open everything and change
+	// nothing. They do not see who else is here either, nor how full the disk is.
+	ReadOnly bool
+
+	// Public has the limits for a link that everybody can have.
+	Public *Public
+
 	// Direct lets browsers come straight to the box, past the relay. Without it
 	// everything goes through the relay.
 	Direct *direct.Host
@@ -218,7 +225,14 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) inner() *http.ServeMux {
 	m := http.NewServeMux()
 	on := func(pattern string, f func(who person, w http.ResponseWriter, r *http.Request) error) {
-		m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { s.answer(w, r, f) })
+		looks := strings.HasPrefix(pattern, "GET ") && !strings.Contains(pattern, "/new/") || strings.Contains(pattern, "/direct/")
+		m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if s.ReadOnly && !looks {
+				s.answer(w, r, onlyLook)
+				return
+			}
+			s.answer(w, r, f)
+		})
 	}
 	on("GET /v1/hello", s.hello)
 	on("GET /v1/dir", s.getDir)
@@ -241,9 +255,14 @@ func (s *Server) inner() *http.ServeMux {
 	on("GET /look/{look}/{part}", s.getLook)
 	on("GET /card.jpg", s.getCard)
 	on("GET /page", s.getPage)
+	on("GET /open", s.getOpen)
 	on("GET /sw.js", s.getWorker)
 	on("PUT /v1/direct/{id}", s.putDirect)
 	return m
+}
+
+func onlyLook(person, http.ResponseWriter, *http.Request) error {
+	return refuse(wire.NotYours, "with this link one can only look")
 }
 
 func (s *Server) answer(w http.ResponseWriter, r *http.Request, f func(who person, w http.ResponseWriter, r *http.Request) error) {
@@ -264,6 +283,11 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, f func(who perso
 		w.Header().Set("Connection", "close")
 		s.fail(w, r, err)
 		return
+	}
+	if s.Public != nil {
+		v, leave := s.Public.enter(who, r)
+		defer leave()
+		w = &slowly{w, s.Public, v, ctx, far(r)}
 	}
 	do := func(w http.ResponseWriter) {
 		if err := f(who, w, r); err != nil {
@@ -359,9 +383,16 @@ func reply(w http.ResponseWriter, code int, h http.Header, b []byte) {
 }
 
 func (s *Server) hello(who person, w http.ResponseWriter, r *http.Request) error {
-	size, free := space(s.dir)
-	send(w, r, 200, wire.Hello{Disk: s.name, DiskID: s.id, Epoch: s.epoch, Seq: s.feed.now(), Size: size, Free: free, Tight: s.tight, Lookup: s.lookup(r), Pairs: true})
+	send(w, r, 200, s.greeting(r))
 	return nil
+}
+
+func (s *Server) greeting(r *http.Request) wire.Hello {
+	size, free := space(s.dir)
+	if s.ReadOnly {
+		free = 0
+	}
+	return wire.Hello{Disk: s.name, DiskID: s.id, Epoch: s.epoch, Seq: s.feed.now(), Size: size, Free: free, Tight: s.tight, Lookup: s.lookup(r), Pairs: !s.ReadOnly, ReadOnly: s.ReadOnly}
 }
 
 func (s *Server) getStat(who person, w http.ResponseWriter, r *http.Request) error {
@@ -424,13 +455,16 @@ func (s *Server) inside(who person, l wire.Listing) []wire.Listing {
 func (s *Server) getChanges(who person, w http.ResponseWriter, r *http.Request) error {
 	since := uint64(atoi(arg(r, "since"), 0))
 	c := wire.Changes{Epoch: s.epoch}
-	if s.crowd.here(who) {
+	if !s.ReadOnly && s.crowd.here(who) {
 		if s.Visitors {
 			log.Printf("%s is on the disk", s.called(who))
 		}
 		s.feed.nudge()
 	}
 	known := atoi(arg(r, "crowd"), -1) // our app does not ask
+	if s.ReadOnly {
+		known = -1
+	}
 	if arg(r, "epoch") != s.epoch {
 		c.Seq, c.Reset = s.feed.now(), true
 	} else {
@@ -439,7 +473,7 @@ func (s *Server) getChanges(who person, w http.ResponseWriter, r *http.Request) 
 	if known >= 0 {
 		c.People, c.Crowd = s.crowd.others(who)
 	}
-	_, c.Free = space(s.dir)
+	c.Free = s.greeting(r).Free
 	send(w, r, 200, c)
 	return nil
 }
@@ -843,6 +877,9 @@ func (s *Server) getFile(who person, w http.ResponseWriter, r *http.Request) err
 			err = refuse(wire.Changed, "%s", outside(rel))
 		}
 		return err
+	}
+	if s.Public != nil && fi.Size() > s.Public.whole && (!partial || arg(r, "save") != "") {
+		return refuse(wire.NotYours, "%s is too big for this link", outside(rel))
 	}
 	head(w, from, to, fi.Size(), partial, x.ver)
 	if r.Method == http.MethodHead {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -236,4 +237,73 @@ func TestTakingADiskAway(t *testing.T) {
 	if _, err := s.Stat(bg(t), "/Anna's disk"); !Is(err, wire.NotFound) {
 		t.Fatalf("its folder: %v", err)
 	}
+}
+
+// A disk that people can only look at stands next to one they can work on.
+func TestShelfReadOnly(t *testing.T) {
+	a, b := newBox(t, 3000, time.Millisecond), newBox(t, 3000, time.Millisecond)
+	a.write("Film/one.mov", noise(1, 300_000))
+	b.write("Sound/two.wav", noise(2, 1000))
+	raj := a.disk("raj", t.TempDir())
+	s := &Shelf{}
+	s.Add("Film").Set(raj)
+	put(t, s, "/Film/Film/his.txt", []byte("his notes")) // before that
+	sent(t, raj)
+
+	a.s.ReadOnly = true
+	s = &Shelf{}
+	s.Add("Look").Set(a.disk("mia", t.TempDir()))
+	if err := s.Mkdir(bg(t), wire.Bin+"/S-1-5-21-1"); !Is(err, wire.NotYours) {
+		t.Errorf("a bin: %v", err)
+	}
+	if size, free := s.Space(); size == 0 || free != size {
+		t.Errorf("Windows would say that there is no room: %d of %d", free, size)
+	}
+	work := b.disk("mia", t.TempDir())
+	s.Add("Work").Set(work)
+	n, f := work.Space()
+	if size, free := s.Space(); size <= n || free != f {
+		t.Errorf("%d of %d are free, and on the one for work %d of %d", free, size, f, n)
+	}
+	same(t, "one", s.ReadOnly("/Look") && s.ReadOnly("/look/Film") && s.ReadOnly("/Look/Film/new.txt"), true)
+	same(t, "the other", s.ReadOnly("/Work") || s.ReadOnly("/Work/Sound") || s.ReadOnly("/") || s.ReadOnly("/nothing") || s.ReadOnly(wire.Bin), false)
+
+	h, err := s.Open(bg(t), "/Look/Film/his.txt", false, wire.Waiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 9)
+	if n, err := h.ReadAt(bg(t), got, 0); string(got[:n]) != "his notes" {
+		t.Errorf("%q %v", got[:n], err)
+	}
+	i, err := h.Info(bg(t))
+	same(t, "nobody's", i.Mine() || i.By != "" || err != nil, false)
+	h.Close()
+
+	for what, err := range map[string]error{
+		"new folder":    s.Mkdir(bg(t), "/Look/New"),
+		"new file":      func() error { _, err := s.Create(bg(t), "/Look/Film/new.txt", wire.Waiting); return err }(),
+		"over a file":   func() error { _, err := s.Open(bg(t), "/Look/Film/his.txt", true, wire.Waiting); return err }(),
+		"delete a file": s.Remove(bg(t), "/Look/Film/his.txt", wire.Background),
+		"rename a file": s.Rename(bg(t), "/Look/Film/his.txt", "/Look/his.txt", false, wire.Background),
+		"put it away":   s.Rename(bg(t), "/Look/Film/his.txt", wire.Bin+"/S-1-5-21-1/x", false, wire.Background),
+		"a folder":      s.Rmdir(bg(t), "/Look/Film"),
+	} {
+		if !Is(err, wire.NotYours) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if err := s.Mkdir(bg(t), wire.Bin+"/S-1-5-21-1"); err != nil {
+		t.Errorf("a bin, for the other disk: %v", err)
+	}
+	put(t, s, "/Work/Sound/list.txt", []byte("songs"))
+	sent(t, work)
+	b.same("Sound/list.txt", []byte("songs"))
+	same(t, "the bin", len(shows(t, s, wire.Bin)) > 0, true)
+	for _, x := range []string{"New", "Film/new.txt", "his.txt", wire.Bin} {
+		if _, err := os.Stat(filepath.Join(a.dir, x)); err == nil {
+			t.Errorf("%s is on the disk", x)
+		}
+	}
+	a.same("Film/his.txt", []byte("his notes"))
 }

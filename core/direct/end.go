@@ -59,6 +59,7 @@ type end struct {
 	net    network
 	lookup func() []string // servers that tell us where they see us
 	kinds  []kind          // of doors
+	usual  bool            // only the usual way is open, see Strangers
 	own    tls.Certificate
 	print  string
 

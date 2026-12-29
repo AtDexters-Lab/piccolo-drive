@@ -138,7 +138,7 @@ func (t *Tree) setLive(v bool) {
 // learn notes what can be new after the box has started again, perhaps with a newer program.
 func (t *Tree) learn(n wire.Hello) {
 	t.mu.Lock()
-	t.hello.Lookup, t.hello.Pairs = n.Lookup, n.Pairs
+	t.hello.Lookup, t.hello.Pairs, t.hello.ReadOnly = n.Lookup, n.Pairs, n.ReadOnly
 	t.mu.Unlock()
 }
 

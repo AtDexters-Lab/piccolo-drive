@@ -196,8 +196,8 @@ func (p *peer) askAll() {
 func (p *peer) withMany(say Say, vain *vain) {
 	e, from := p.e, p.e.from()
 	theirs := p.far.Load().changes
-	if theirs && e.changes() {
-		return // then nobody can be told where the other one is
+	if theirs && e.changes() || p.far.Load().usual {
+		return // nobody can be told where the other one is, or the box does not want this
 	}
 	if theirs {
 		e.mu.Lock()

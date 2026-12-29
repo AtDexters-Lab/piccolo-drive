@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -442,6 +443,12 @@ func (s *Shelf) InUse(ctx context.Context, p string) (yes bool) {
 	return yes
 }
 
+// ReadOnly reports whether p is on a disk that nothing can be added to.
+func (s *Shelf) ReadOnly(p string) bool {
+	_, u, _, err := s.find(context.Background(), p)
+	return err == nil && u != nil && u.d.ReadOnly()
+}
+
 // Live reports whether the box of the disk at p answers.
 func (s *Shelf) Live(p string) bool {
 	if p = path.Clean(p); p == "/" || wire.InBin(p) {
@@ -470,10 +477,15 @@ func Renewal() time.Duration { return renewal }
 // Space returns the size of all disks together, and what is free on the one
 // that has most room.
 func (s *Shelf) Space() (size, free int64) {
+	looks := true
 	for _, u := range s.uses() {
 		n, f := u.d.Space()
 		size += n
 		free = max(free, f)
+		looks = looks && u.d.ReadOnly()
+	}
+	if looks {
+		free = size // or Windows says that there is no room, and not that one may not
 	}
 	return size, free
 }
@@ -529,7 +541,8 @@ func (s *Shelf) Mkdir(ctx context.Context, p string) error {
 		if _, err := s.holder(ctx, p); err == nil {
 			return exists(p)
 		}
-		return s.on(ctx, all[0], func(ctx context.Context, d *Disk) error { return d.makeBin(ctx, p) })
+		on := max(0, slices.IndexFunc(all, func(u *use) bool { return !u.d.ReadOnly() }))
+		return s.on(ctx, all[on], func(ctx context.Context, d *Disk) error { return d.makeBin(ctx, p) })
 	}
 	_, u, inner, err := s.find(ctx, dir)
 	if err != nil {

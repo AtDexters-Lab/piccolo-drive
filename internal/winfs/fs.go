@@ -100,6 +100,7 @@ type Why int
 const (
 	NotYours  Why = iota // it would delete or rename what belongs to the owner of the disk
 	OnlyDisks            // it would put something next to the folders of the disks
+	OnlyLook             // it would add something to a disk that can only be looked at
 )
 
 // Mount makes the drive appear. It returns when programs can use it.
@@ -443,12 +444,14 @@ func (v *Drive) rightsOf(p string, attr *uint32, list unsafe.Pointer, size *uint
 		why, no := NotYours, r.Wanted&deleteIt != 0
 		if p == "/" {
 			why, no = OnlyDisks, r.Options>>24 != onlyOpen
+		} else if !no && r.Options>>24 != onlyOpen && i.Dir && v.d.ReadOnly(p) {
+			why, no = OnlyLook, true
 		}
 		if _, by := v.program(); no && by.class == wire.Background {
 			go v.refused(why, i.Path)
 		}
 	}
-	return give(v.lists.of(i), list, size)
+	return give(v.listOf(i), list, size)
 }
 
 func (v *Drive) rightsOfOpen(id uintptr, list unsafe.Pointer, size *uintptr) status {
@@ -458,7 +461,14 @@ func (v *Drive) rightsOfOpen(id uintptr, list unsafe.Pointer, size *uintptr) sta
 	if err != nil {
 		return v.code("rights of", i.Path, err)
 	}
-	return give(v.lists.of(i), list, size)
+	return give(v.listOf(i), list, size)
+}
+
+func (v *Drive) listOf(i link.Info) []byte {
+	if i.Dir && !i.Mine() && v.d.ReadOnly(i.Path) {
+		return v.lists.top
+	}
+	return v.lists.of(i)
 }
 
 // setRights takes no notice of an access list a program wants to give its own

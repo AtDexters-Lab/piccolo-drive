@@ -19,6 +19,7 @@ type offer struct {
 	addrs     []netip.AddrPort // where it can perhaps be reached, the best first
 	near      []uint16         // other ports it was seen with
 	changes   bool             // it has another port for everybody
+	usual     bool             // it does nothing but wait at its doors
 }
 
 var errOffer = errors.New("this is not an offer for a data channel")
@@ -48,6 +49,8 @@ func readOffer(sdp string) (offer, error) {
 			switch f := strings.Fields(v); {
 			case len(f) > 0 && f[0] == "changes":
 				o.changes = true
+			case len(f) > 0 && f[0] == "usual":
+				o.usual = true
 			case len(f) > 0 && f[0] == "near":
 				for _, x := range f[1:] {
 					if n, err := strconv.ParseUint(x, 10, 16); err == nil && len(o.near) < 4*samples {
@@ -122,6 +125,9 @@ func (p *peer) words(mid string, all []place) string {
 	line("a=max-message-size:%d", mostMessage)
 	if p.e.changes() {
 		line("a=piccolo:changes")
+	}
+	if p.e.usual {
+		line("a=piccolo:usual")
 	}
 	if near := p.seen(); len(near) > 0 {
 		line("a=piccolo:near %s", strings.Trim(fmt.Sprint(near), "[]"))

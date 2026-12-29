@@ -67,6 +67,9 @@ func main() {
 	app := flag.String("app", "", "where our app for Windows can be had, so the page offers it")
 	first := flag.String("first", "", "a file on the disk that somebody new sees first, such as Films/Hello.mp4")
 	visitors := flag.Bool("visitors", false, "write the names and addresses of visitors into the log")
+	readOnly := flag.Bool("readonly", false, "with this link people can open everything and change nothing")
+	public := flag.Bool("public", false, "everybody can have this link, for instance from a website: like -readonly, and all visitors together get only a part of the line")
+	behind := flag.String("behind", "", "with -public: the cpu.stat of a program that goes first")
 	plain := flag.Bool("plain", false, "no encryption, only for measuring")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
@@ -99,7 +102,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s.App, s.First, s.Visitors = *app, *first, *visitors
+	s.App, s.First, s.Visitors, s.ReadOnly = *app, *first, *visitors, *readOnly || *public
+	if *public {
+		s.Public = share.NewPublic()
+	}
 	if id := share.DiskID(*dir); k.Disk != id || k.Name != *name {
 		k.Disk, k.Name = id, *name
 		if err := k.save(*dir, *state); err != nil {
@@ -149,6 +155,11 @@ func main() {
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	log.Printf("sharing %s as %q", *dir, *name)
+	if *public && *behind != "" {
+		if err := s.Public.Behind(stop, *behind); err != nil {
+			log.Fatal(err)
+		}
+	}
 	var doors sync.WaitGroup
 	// Each door has its own places, so a crowd at one does not keep people out
 	// at the other.
@@ -167,6 +178,9 @@ func main() {
 			return nil
 		}); err != nil {
 			log.Fatal(err)
+		}
+		if *public {
+			s.Direct.Strangers()
 		}
 		doors.Go(func() { s.Direct.Run(stop) })
 		doors.Go(func() {
