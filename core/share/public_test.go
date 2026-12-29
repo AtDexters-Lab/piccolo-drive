@@ -124,6 +124,25 @@ func (d *disk) lets() string {
 	return o.Why
 }
 
+// The owner tries the link before others see it.
+func TestPublicClosed(t *testing.T) {
+	d := newDisk(t)
+	d.public()
+	file := filepath.Join(d.dir, own, "closed")
+	d.write(own+"/closed", "")
+	_, b := d.open("GET", "/d/key/open", nil)
+	resp, page := d.open("GET", "/d/key", nil)
+	if strings.TrimSpace(b) != `{"open":false,"why":"closed"}` || resp.StatusCode != 200 || !strings.Contains(page, "Test disk") {
+		t.Errorf("a website hears %s, and the page is %d %.200s", b, resp.StatusCode, page)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if why := d.lets(); why != "" {
+		t.Errorf("it is open again, and it is %s", why)
+	}
+}
+
 func TestPublicFull(t *testing.T) {
 	d := newDisk(t)
 	p := d.public()

@@ -331,9 +331,13 @@ func (x *slowly) Write(b []byte) (n int, err error) {
 }
 
 // getOpen says whether somebody new is let in, so that a website shows the link
-// only then.
+// only then. With the file closed the owner keeps it off the website, and the
+// link works all the same.
 func (s *Server) getOpen(who person, w http.ResponseWriter, r *http.Request) error {
 	why := s.Public.why()
+	if _, err := s.root.Stat(own + "/closed"); err == nil {
+		why = "closed"
+	}
 	h := w.Header()
 	h.Set("Access-Control-Allow-Origin", "*")
 	h.Set("Cross-Origin-Resource-Policy", "cross-origin")

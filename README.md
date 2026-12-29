@@ -170,6 +170,9 @@ save there, and can never send it.
 - While 8 of them are reading, too little is left for the relays (see below), or that service is at
   work, whoever opens the page gets one that says so. A website can ask before it shows the link:
   `GET /d/KEY/open` answers `{"open":true}`, or `false` with `"why":"full"` or `"busy"`.
+- With an empty file `.piccolo/closed` in the folder the answer is `false` with `"closed"`, and the
+  link itself works all the same. So you can try it before others see it, or take it off a website
+  without touching that.
 - Whoever is inside is not refused anything because of all this, unless they load the page again. It
   only takes longer.
 - Films of more than 200 MB play, but browsers cannot download them.
