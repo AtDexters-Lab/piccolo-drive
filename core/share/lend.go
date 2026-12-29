@@ -2,6 +2,7 @@ package share
 
 import (
 	"cmp"
+	"context"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -45,7 +46,7 @@ func (s *Server) postFilm(who person, w http.ResponseWriter, r *http.Request) er
 		if !ok || !slices.Contains(whys, why) {
 			return refuse(wire.Bad, "no small copy of %q because of %q", x, why)
 		}
-		s.pairs.never(film{id: id}, why)
+		s.pairs.never(film{Entry: wire.Entry{Size: id.Size, MTime: id.MTime}}, why)
 		s.saveNone()
 		send(w, r, 200, struct{}{})
 		return nil
@@ -63,17 +64,13 @@ func (s *Server) postFilm(who person, w http.ResponseWriter, r *http.Request) er
 			return refuse(wire.Gone, "%s needs no small copy", outside(rel))
 		}
 	} else if near(r) {
-		f, ok = s.lend(who.device, atoi(arg(r, "room"), 0))
+		f, ok = s.lend(r.Context(), who.device, atoi(arg(r, "room"), 0))
 	}
 	if !ok {
 		send(w, r, 200, wire.Landed{})
 		return nil
 	}
-	e, err := s.statNow(f.at)
-	if err != nil {
-		return err
-	}
-	send(w, r, 200, wire.Landed{Entry: e, Place: who.sees(f.at)})
+	send(w, r, 200, wire.Landed{Entry: f.Entry, Place: who.sees(f.at)})
 	return nil
 }
 
@@ -90,7 +87,7 @@ func near(r *http.Request) bool {
 
 // lend picks a film for a computer that has room for so many bytes. What was added last
 // comes first, because somebody is working with that.
-func (s *Server) lend(to string, room int64) (f film, ok bool) {
+func (s *Server) lend(ctx context.Context, to string, room int64) (f film, ok bool) {
 	if size, free := space(s.dir); free < min(size/10, KeepFree) {
 		return f, false
 	}
@@ -99,20 +96,18 @@ func (s *Server) lend(to string, room int64) (f film, ok bool) {
 	p.mu.Lock()
 	for _, in := range p.lacking {
 		for _, f := range in {
-			if f.id.Size <= room && time.Since(time.UnixMilli(f.added)) > Pace.Own && p.loans[f.ver].free(to) {
+			if p.heavy[f.Ver] && f.Size <= room && time.Since(time.UnixMilli(f.came)) > Pace.Own && p.loans[f.Ver].free(to) {
 				all = append(all, f)
 			}
 		}
 	}
 	p.mu.Unlock()
 	slices.SortFunc(all, func(a, b film) int {
-		return cmp.Or(cmp.Compare(b.added, a.added), cmp.Compare(b.id.MTime, a.id.MTime), cmp.Compare(a.at, b.at))
+		return cmp.Or(cmp.Compare(b.came, a.came), cmp.Compare(b.MTime, a.MTime), cmp.Compare(a.at, b.at))
 	})
-	for _, f := range all {
-		if s.ctx.Err() != nil {
-			break
-		}
-		if now, ok := s.filmAt(f.at); ok && now.ver == f.ver && s.needs(now) && !s.isLight(now) && p.lendTo(to, f.ver) {
+	for _, f := range all[:min(len(all), 20)] { // mostly the first one still needs it
+		s.gate.step(wire.Spare)
+		if now, ok := s.filmAt(f.at); ok && now.Ver == f.Ver && s.needs(now) && ctx.Err() == nil && p.lendTo(to, f.Ver) {
 			return now, true
 		}
 	}
@@ -123,10 +118,12 @@ func (s *Server) lend(to string, room int64) (f film, ok bool) {
 // copy any more. After a break, somebody else can have got it, too. Then both make a copy,
 // and the first one counts.
 func (s *Server) lent(rel, ver string) (f film, ok bool) {
+	s.shape.RLock() // while a folder moves, it would seem to have gone
+	defer s.shape.RUnlock()
 	if at := s.notes.find(wire.UploadOf(ver)); at != "" {
 		rel = at // somebody may have moved it
 	}
-	if f, ok = s.filmAt(rel); !ok || f.ver != ver || !s.needs(f) {
+	if f, ok = s.filmAt(rel); !ok || f.Ver != ver || !s.needs(f) {
 		return f, false
 	}
 	s.pairs.mu.Lock()
@@ -170,7 +167,7 @@ func (s *Server) needs(f film) bool {
 	if len(s.arrivals.allAt(f.at)) > 0 || s.pairs.why(f) != "" {
 		return false
 	}
-	_, all, comes := s.copiesFor(f.at)
+	_, all, full := s.copiesFor(f.at)
 	old := false
 	for _, c := range all {
 		if c.shows(f) {
@@ -178,20 +175,5 @@ func (s *Server) needs(f film) bool {
 		}
 		old = old || c.nearly(f)
 	}
-	return !comes && (old || len(all) == 0) // otherwise its place is taken
-}
-
-// isLight finds out whether a film is small enough without a copy, if it says itself how
-// long it is. So nobody has to read all of it for that.
-func (s *Server) isLight(f film) bool {
-	x, err := s.root.OpenFile(f.at, toRead, 0)
-	if err != nil {
-		return false
-	}
-	defer x.Close()
-	if !films.Light(f.id.Size, films.Length(x, f.id.Size)) {
-		return false
-	}
-	s.pairs.never(f, "light")
-	return true
+	return !full && (old || len(all) == 0) // otherwise its place is taken
 }

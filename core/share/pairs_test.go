@@ -80,6 +80,13 @@ func (d *disk) makeWay(p string) {
 	d.must("", "POST", "/v1/remove?newer=1&p="+q(p)+"&v="+d.stat(p).Ver, nil, nil)
 }
 
+// handsOn is the same for one that belongs to a film that is elsewhere by now. Our app is
+// not to believe that it has gone, or it would not show it there.
+func (d *disk) handsOn(p string) {
+	d.t.Helper()
+	d.must(wire.Changed, "POST", "/v1/remove?newer=1&p="+q(p)+"&v="+d.stat(p).Ver, nil, nil)
+}
+
 // tree lists the files on the disk, and what each small copy shows.
 func (d *disk) tree(below string) string {
 	d.t.Helper()
@@ -106,17 +113,28 @@ func (d *disk) tree(below string) string {
 func (d *disk) settle() {
 	d.t.Helper()
 	for range 6 {
-		was := d.tree("")
+		was := d.tree("") + d.none()
 		p := pairing{s: d.s, todo: map[string]spell{}, left: map[string]time.Time{}, all: []string{"."}}
 		for len(p.all) > 0 {
 			n := len(p.all) - 1
 			p.all = append(p.all[:n], p.pair(p.all[n])...)
 		}
-		if d.tree("") == was {
+		for _, f := range p.some {
+			d.s.weigh(f)
+		}
+		if d.tree("")+d.none() == was {
 			return
 		}
 	}
 	d.t.Fatalf("it never ends: %s", d.tree(""))
+}
+
+// look has the box look at one folder, as it does soon after a change there.
+func (d *disk) look(dir string) (p pairing) {
+	d.t.Helper()
+	p = pairing{s: d.s, todo: map[string]spell{}, left: map[string]time.Time{}}
+	p.pair(dir)
+	return p
 }
 
 // walk is what the box does after its start and then once a day.
@@ -130,6 +148,9 @@ func (d *disk) walkWith(after func(dir string)) {
 		dir := p.all[len(p.all)-1]
 		p.step()
 		after(dir)
+	}
+	for len(p.some) > 0 {
+		p.step()
 	}
 }
 
@@ -388,6 +409,54 @@ func TestCopyFollowsFilm(t *testing.T) {
 			d.mkdir("/W/Old/Proxy")
 			d.add("/W/Old/Proxy/A.mov", c)
 		}, "New/A.mp4 New/Proxy/A.mov=2"},
+		{"a new film gets its old name and a small copy, before the box has looked", func(d *disk) {
+			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
+			d.move("/W/A.mp4", "/W/B.mp4")
+			c := d.add("/W/A.mp4", "333")
+			d.handsOn("/W/Proxy/A.mov")
+			d.add("/W/Proxy/A.mov", c)
+		}, "A.mp4 B.mp4 Proxy/A.mov=3 Proxy/B.mov=2"},
+		{"and it is in another folder by now", func(d *disk) {
+			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
+			d.move("/W/A.mp4", "/W/x/A.mp4")
+			c := d.add("/W/A.mp4", "333")
+			d.handsOn("/W/Proxy/A.mov")
+			d.add("/W/Proxy/A.mov", c)
+		}, "A.mp4 Proxy/A.mov=3 x/A.mp4 x/Proxy/A.mov=2"},
+		{"but it has another small copy there", func(d *disk) {
+			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
+			d.move("/W/A.mp4", "/W/B.mp4")
+			d.add("/W/Proxy/B.mov", "their own")
+			c := d.add("/W/A.mp4", "333")
+			d.makeWay("/W/Proxy/A.mov")
+			d.add("/W/Proxy/A.mov", c)
+		}, "A.mp4 B.mp4 Proxy/A.mov=3 Proxy/B.mov"},
+		{"but somebody has taken that away from it", func(d *disk) {
+			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
+			d.mkdir("/W/x/Proxy")
+			d.move("/W/Proxy/A.mov", "/W/x/Proxy/C.mov")
+			c := d.add("/W/x/C.mp4", "333")
+			d.makeWay("/W/x/Proxy/C.mov")
+			d.add("/W/x/Proxy/C.mov", c)
+		}, "A.mp4 x/C.mp4 x/Proxy/C.mov=3"},
+		{"our app makes a better one of the same film", func(d *disk) {
+			c := d.add("/W/A.mp4", "11")
+			d.add("/W/Proxy/A.mov", c)
+			d.makeWay("/W/Proxy/A.mov")
+			d.add("/W/Proxy/A.mov", c)
+		}, "A.mp4 Proxy/A.mov=2"},
+		{"our app means one that was there before", func(d *disk) {
+			c := d.add("/W/A.mp4", "11")
+			d.add("/W/Proxy/A.mov", c)
+			was := d.stat("/W/Proxy/A.mov").Ver
+			d.replace("/W/Proxy/A.mov", c)
+			d.mkdir("/W/x/Proxy")
+			d.move("/W/A.mp4", "/W/x/A.mp4")
+			d.must(wire.Changed, "POST", "/v1/remove?newer=1&p=/W/Proxy/A.mov&v="+was, nil, nil)
+			if !d.there("W/Proxy/A.mov") {
+				d.t.Error("it has gone at once")
+			}
+		}, "x/A.mp4 x/Proxy/A.mov=2"},
 		{"two cameras began in the same second", func(d *disk) {
 			d.add("/W/Proxy/CAM1.mov", d.add("/W/CAM1.mxf", "11"))
 			d.add("/W/CAM2.mxf", "22")
@@ -443,6 +512,14 @@ func TestCopyOutdated(t *testing.T) {
 			d.add("/W/A.mp4", "11")
 			d.must("", "POST", "/v1/new?size=9&replace=1&base="+d.stat("/W/A.mp4").Ver+"&id="+NewID(20)+"&p=/W/A.mp4", nil, nil)
 			d.add("/W/Proxy/A.mov", small(films.ID{Size: 9, MTime: then}, ""))
+		}, "A.mp4 Proxy/A.mov=9", ""},
+		{"and names an upload that has begun again under another name", func(d *disk) {
+			d.add("/W/A.mp4", "11")
+			first, begin := NewID(20), "/v1/new?size=9&replace=1&base="+d.stat("/W/A.mp4").Ver+"&p=/W/A.mp4&id="
+			d.must("", "POST", begin+first, nil, nil)
+			d.add("/W/Proxy/A.mov", small(films.ID{Size: 9, MTime: then}, first))
+			d.must("", "DELETE", "/v1/new/"+first, nil, nil)
+			d.must("", "POST", begin+NewID(20), nil, nil)
 		}, "A.mp4 Proxy/A.mov=9", ""},
 		{"a program has changed a few bytes", func(d *disk) {
 			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
@@ -507,7 +584,29 @@ func TestCopyOutdated(t *testing.T) {
 		{"the owner has replaced it", func(d *disk) {
 			d.write("W/A.mp4", "the owner's")
 			d.add("/W/Proxy/A.mov", small(films.ID{Size: 3, MTime: then}, ""))
-		}, "A.mp4", "W/A.mp4"},
+		}, "A.mp4 Proxy/A.mov=3", "W/A.mp4"},
+		{"a program has changed a few bytes, and an older app has made the copy", func(d *disk) {
+			d.add("/W/A.mp4", "11")
+			d.add("/W/Proxy/A.mov", small(films.ID{Size: 2, MTime: then}, ""))
+			d.change("/W/A.mp4", 1, "two")
+		}, "A.mp4 Proxy/A.mov=2", "W/A.mp4"},
+		{"and the film gets another place", func(d *disk) {
+			d.add("/W/A.mp4", "11")
+			d.add("/W/Proxy/A.mov", small(films.ID{Size: 2, MTime: then}, ""))
+			d.move("/W/A.mp4", "/W/B.mp4")
+		}, "B.mp4 Proxy/A.mov=2", "W/B.mp4"},
+		{"a few bytes were changed, and where it goes an older app has left the right one", func(d *disk) {
+			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
+			d.change("/W/A.mp4", 1, "two")
+			d.add("/W/Proxy/B.mov", small(films.ID{Size: 4, MTime: then}, ""))
+			d.move("/W/A.mp4", "/W/B.mp4")
+		}, "B.mp4 Proxy/A.mov=2 Proxy/B.mov=4", ""},
+		{"and a film with its own copy comes there", func(d *disk) {
+			d.add("/W/A.mp4", "11")
+			d.add("/W/Proxy/A.mov", small(films.ID{Size: 2, MTime: then}, ""))
+			d.add("/W/Proxy/B.mov", d.add("/W/B.mp4", "333"))
+			d.move("/W/B.mp4", "/W/A.mp4")
+		}, "A.mp4 Proxy/A.mov=3", ""},
 		{"somebody else has made the copy", func(d *disk) {
 			d.add("/W/A.mp4", "11")
 			d.add("/W/Proxy/A.mov", "their own")
@@ -545,6 +644,13 @@ func TestCopyOutdated(t *testing.T) {
 			d.replace("/W/B.mp4", "3333")
 			d.move("/W/A.mp4", "/W/B.mp4")
 		}, "B.mp4 Proxy/B.mov=2", ""},
+		{"it is still right for the film that is there, until another one with its own copy has arrived", func(d *disk) {
+			d.add("/W/Proxy/B.mov", d.add("/W/B.mp4", "333"))
+			id := NewID(20)
+			d.must("", "POST", "/v1/new?size=2&p=/W/A.mp4&id="+id, nil, nil)
+			d.add("/W/Proxy/A.mov", small(films.ID{Size: 2, MTime: then}, id))
+			d.move("/W/A.mp4", "/W/B.mp4")
+		}, "B.mp4 Proxy/A.mov=2 Proxy/B.mov=3", ""},
 		{"no film has its name", func(d *disk) {
 			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
 			d.remove("/W/A.mp4")
@@ -566,6 +672,236 @@ func TestCopyOutdated(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Two cameras can write films of the same size in the same second. A small copy that says
+// it was made of a film then counts more than one that only could be.
+func TestCopyOfTwins(t *testing.T) {
+	for _, x := range []struct {
+		name  string
+		do    func(d *disk)
+		after string
+		lacks string
+	}{
+		{"they change names", func(d *disk) {
+			d.move("/W/A.mp4", "/W/x.mp4")
+			d.move("/W/B.mp4", "/W/A.mp4")
+			d.move("/W/x.mp4", "/W/B.mp4")
+		}, "W/A.mp4 own, W/B.mp4 own", ""},
+		{"they change names, and one has none on purpose", func(d *disk) {
+			d.remove("/W/Proxy/B.mov")
+			d.move("/W/A.mp4", "/W/x.mp4")
+			d.move("/W/B.mp4", "/W/A.mp4")
+			d.move("/W/x.mp4", "/W/B.mp4")
+		}, "W/A.mp4 none, W/B.mp4 own", ""},
+		{"one goes, and the other gets its name", func(d *disk) {
+			d.remove("/W/A.mp4")
+			d.move("/W/B.mp4", "/W/A.mp4")
+		}, "W/A.mp4 own", ""},
+		{"one takes the place of the other", func(d *disk) { d.move("/W/B.mp4", "/W/A.mp4") }, "W/A.mp4 own", ""},
+		{"one goes, and the others are counted anew", func(d *disk) {
+			d.add("/W/Proxy/C.mov", d.add("/W/C.mp4", "33"))
+			d.remove("/W/A.mp4")
+			d.move("/W/B.mp4", "/W/A.mp4")
+			d.move("/W/C.mp4", "/W/B.mp4")
+		}, "W/A.mp4 own, W/B.mp4 own", ""},
+		{"they change folders", func(d *disk) {
+			d.mkdir("/V/Proxy")
+			d.add("/V/Proxy/A.mov", d.add("/V/A.mp4", "33"))
+			d.move("/V/A.mp4", "/V/x.mp4")
+			d.move("/W/A.mp4", "/V/A.mp4")
+			d.move("/V/x.mp4", "/W/A.mp4")
+		}, "V/A.mp4 own, W/A.mp4 own, W/B.mp4 own", ""},
+		{"somebody has copied the folder", func(d *disk) { d.twice() }, "V/A.mp4 of W/A.mp4, V/B.mp4 of W/B.mp4, W/A.mp4 own, W/B.mp4 own", ""},
+		{"and then moves the first films", func(d *disk) {
+			d.twice()
+			d.settle()
+			d.move("/W/A.mp4", "/W/C.mp4")
+			d.move("/W/B.mp4", "/B.mp4")
+			d.look("W") // where something has changed comes first
+		}, "B.mp4 own, V/A.mp4 of W/C.mp4, V/B.mp4 of B.mp4, W/C.mp4 own", ""},
+		{"and deletes the first small copies", func(d *disk) {
+			d.twice()
+			d.move("/W/Proxy", "/$RECYCLE.BIN/$RP")
+		}, "V/A.mp4 of W/A.mp4, V/B.mp4 of W/B.mp4, W/A.mp4 none, W/B.mp4 none", ""},
+		{"and deletes the first films", func(d *disk) {
+			d.twice()
+			d.move("/W", "/$RECYCLE.BIN/$RW")
+		}, "V/A.mp4 of one in a bin, V/B.mp4 of one in a bin", ""},
+		{"and one of the second films gets a new small copy", func(d *disk) {
+			d.twice()
+			d.add("/V/Proxy/new.mov", small(films.ID{Size: 2, MTime: then}, wire.UploadOf(d.stat("/V/A.mp4").Ver)))
+		}, "V/A.mp4 own, V/B.mp4 of W/B.mp4, W/A.mp4 own, W/B.mp4 own", ""},
+		{"somebody else has made the one of the first film", func(d *disk) {
+			c := small(films.ID{Size: 2, MTime: then}, wire.UploadOf(d.stat("/W/A.mp4").Ver))
+			d.remove("/W/Proxy/A.mov")
+			d.add("/W/Proxy/A.mov", "their own")
+			d.mkdir("/V/Proxy")
+			d.add("/V/A.mp4", "33")
+			d.add("/V/Proxy/A.mov", c)
+		}, "V/A.mp4 of W/A.mp4, W/A.mp4 theirs, W/B.mp4 own", ""},
+		{"only the first film has none", func(d *disk) {
+			c := small(films.ID{Size: 2, MTime: then}, wire.UploadOf(d.stat("/W/A.mp4").Ver))
+			d.makeWay("/W/Proxy/A.mov")
+			d.mkdir("/V/Proxy")
+			d.add("/V/A.mp4", "33")
+			d.add("/V/Proxy/A.mov", c)
+		}, "V/A.mp4 none, W/A.mp4 own, W/B.mp4 own", "V/A.mp4"},
+		{"and there is no place for one, because another film has its name", func(d *disk) {
+			c := small(films.ID{Size: 2, MTime: then}, wire.UploadOf(d.stat("/W/A.mp4").Ver))
+			d.makeWay("/W/Proxy/A.mov")
+			d.add("/W/Proxy/A.mov", d.add("/W/A.mxf", "another"))
+			d.mkdir("/V/Proxy")
+			d.add("/V/A.mp4", "33")
+			d.add("/V/Proxy/A.mov", c)
+		}, "V/A.mp4 of W/A.mp4, W/A.mp4 of W/A.mxf, W/A.mxf own, W/B.mp4 own", ""},
+		{"another one has none on purpose, and gets the small copy of a third that has no place for it", func(d *disk) {
+			d.remove("/W/Proxy/A.mov")
+			d.mkdir("/V/Proxy")
+			d.move("/W/B.mp4", "/V/B.mp4")
+			d.add("/V/Proxy/B.mov", d.add("/V/B.mxf", "another"))
+			d.move("/W/A.mp4", "/W/B.mp4")
+		}, "V/B.mp4 of V/B.mxf, V/B.mxf own, W/B.mp4 of V/B.mp4", ""},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			t.Parallel()
+			d := newDisk(t)
+			for _, p := range []string{"/W", "/W/Proxy", "/V"} {
+				d.mkdir(p)
+			}
+			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
+			d.add("/W/Proxy/B.mov", d.add("/W/B.mp4", "22"))
+			x.do(d)
+			for _, when := range []string{"then", "after a restart"} {
+				d.settle()
+				if got := d.whose(); got != x.after {
+					t.Errorf("%s: %s, want %s (%s)", when, got, x.after, d.tree(""))
+				}
+				if got := d.none(); got != "" && !strings.Contains(x.after, "none") {
+					t.Errorf("%s: no small copy is wanted for %s, but it has one", when, got)
+				}
+				if got := d.lacks(); got != strings.Trim("Footage/Day 1/A001.mov,"+x.lacks, ",") && x.lacks != "V/A.mp4" || !strings.Contains(got, x.lacks) {
+					t.Errorf("%s: without a small copy are %q, want also %q", when, got, x.lacks)
+				}
+				d.restart()
+			}
+		})
+	}
+}
+
+// Two films have changed names. When the box has moved one small copy out of the way,
+// somebody deletes the film of that.
+func TestCopyGoneWhileAway(t *testing.T) {
+	d := newDisk(t)
+	d.mkdir("/W")
+	d.mkdir("/W/Proxy")
+	d.add("/W/A.mp4", "11")
+	d.add("/W/Proxy/A"+away+".mov", d.add("/W/B.mp4", "222"))
+	d.remove("/W/B.mp4")
+	d.add("/W/Proxy/C.mov", d.add("/W/C.mp4", "4444"))
+	d.remove("/W/C.mp4")
+	d.settle()
+	if got := d.tree("W"); got != "A.mp4 Proxy/C.mov=4" {
+		t.Errorf("there is now %s", got) // people keep the one of C, but nobody has given the other one this name
+	}
+}
+
+// twice copies the folder W to V, as people do: with the small copies.
+func (d *disk) twice() {
+	d.t.Helper()
+	d.mkdir("/V/Proxy")
+	for _, n := range []string{"A", "B"} {
+		c := small(films.ID{Size: 2, MTime: then}, wire.UploadOf(d.stat("/W/"+n+".mp4").Ver))
+		d.add("/V/"+n+".mp4", "33")
+		d.add("/V/Proxy/"+n+".mov", c)
+	}
+}
+
+// whose says of each film which one the small copy beside it was made of.
+func (d *disk) whose() string {
+	d.t.Helper()
+	var all []string
+	filepath.WalkDir(d.dir, func(p string, e fs.DirEntry, err error) error {
+		rel, _ := filepath.Rel(d.dir, p)
+		if rel == own || rel == "Footage" {
+			return fs.SkipDir
+		}
+		f, ok := d.s.filmAt(rel)
+		if !ok {
+			return nil
+		}
+		is := "none"
+		if _, copies, _ := d.s.copiesFor(rel); len(copies) > 0 {
+			c := copies[0]
+			switch at := d.s.notes.find(c.upload); {
+			case c.names(f):
+				is = "own"
+			case !c.ours:
+				is = "theirs"
+			case inBin(at):
+				is = "of one in a bin"
+			default:
+				is = "of " + at
+			}
+		}
+		all = append(all, rel+" "+is)
+		return nil
+	})
+	return strings.Join(all, ", ")
+}
+
+// Whatever has the name of a small copy, or of the folder for them, takes that place.
+// Otherwise a computer would make a small copy again and again that nobody can put there.
+func TestCopyNoPlace(t *testing.T) {
+	for _, x := range []struct {
+		name  string
+		do    func(d *disk) error
+		lacks string
+	}{
+		{"a link to a file", func(d *disk) error { return os.Symlink("../B.mp4", filepath.Join(d.dir, "own/Proxy/A.mov")) }, "own/B.mp4"},
+		{"a link to nothing", func(d *disk) error { return os.Symlink("gone", filepath.Join(d.dir, "own/Proxy/A.mov")) }, "own/B.mp4"},
+		{"a folder", func(d *disk) error { return os.Mkdir(filepath.Join(d.dir, "own/Proxy/A.mov"), 0o755) }, "own/B.mp4"},
+		{"a folder of somebody else", func(d *disk) error { d.mkdir("/own/Proxy/A.mov"); return nil }, "own/B.mp4"},
+		{"the folder is a file", func(d *disk) error { return d.instead("a file") }, ""},
+		{"the folder is a link", func(d *disk) error { return d.instead("") }, ""},
+		{"there is a folder, and a file with other capitals", func(d *disk) error {
+			d.write("own/PROXY", "a file")
+			return nil
+		}, "own/A.mp4,own/B.mp4"},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			d := newDisk(t)
+			d.write("own/A.mp4", "11")
+			d.write("own/B.mp4", "222")
+			d.write("own/Proxy/about.txt", "text")
+			if err := x.do(d); err != nil {
+				t.Skip(err)
+			}
+			d.settle()
+			if got := d.lacks(); got != strings.Trim("Footage/Day 1/A001.mov,"+x.lacks, ",") {
+				t.Errorf("without a small copy are %q, want also %q", got, x.lacks)
+			}
+			for i, p := range []string{"own/A.mp4", "own/B.mp4"} { // it looks once more before it names one
+				f, ok := d.s.filmAt(p)
+				if got, want := d.s.needs(f), strings.Contains(x.lacks, p); !ok || got != want {
+					t.Errorf("film %d needs one: %v, want %v", i, got, want)
+				}
+			}
+		})
+	}
+}
+
+// instead puts a file with this text where the folder for small copies was, or a link to
+// that folder.
+func (d *disk) instead(text string) error {
+	at := filepath.Join(d.dir, "own/Proxy")
+	if err := os.Rename(at, at+" elsewhere"); err != nil {
+		return err
+	}
+	if text == "" {
+		return os.Symlink("Proxy elsewhere", at)
+	}
+	return os.WriteFile(at, []byte(text), 0o644)
 }
 
 // Who takes a small copy away does not want one. That holds for this film, wherever it
@@ -609,6 +945,12 @@ func TestCopyTaken(t *testing.T) {
 		{"to another place", func(d *disk) { d.move("/W/Proxy/A.mov", "/W/x/A.mov") }, "W/A.mp4 taken"},
 		{"another name", func(d *disk) { d.move("/W/Proxy/A.mov", "/W/Proxy/A old.mov") }, "W/A.mp4 taken"},
 		{"the whole folder", func(d *disk) { d.move("/W/Proxy", "/$RECYCLE.BIN/$RP") }, "W/A.mp4 taken,W/B.mp4 taken"},
+		{"the whole folder, and in it is more with these names", func(d *disk) {
+			for _, n := range []string{"A.xml", "A.txt", "A.jpg", "B.xml", "B.txt", "B.jpg"} {
+				d.add("/W/Proxy/"+n, "about it")
+			}
+			d.move("/W/Proxy", "/$RECYCLE.BIN/$RP")
+		}, "W/A.mp4 taken,W/B.mp4 taken"},
 		{"the whole folder, with the films in it", func(d *disk) { d.move("/W", "/$RECYCLE.BIN/$RW") }, ""},
 		{"the film", func(d *disk) { d.remove("/W/A.mp4") }, ""},
 		{"it was replaced, too", func(d *disk) {
@@ -762,32 +1104,127 @@ func TestCopyManyChanges(t *testing.T) {
 	}
 }
 
-// A film whose small copy somebody has taken away is moved while the box looks at all of
-// the disk, to where it has been already.
+// Films whose small copies somebody has taken away. One of them is moved while the box looks
+// at all of the disk, to where it has been already.
 func TestCopyTakenAndMoved(t *testing.T) {
 	d := newDisk(t)
-	for _, p := range []string{"/A", "/A/Proxy", "/Z"} {
-		d.mkdir(p)
+	for _, n := range []string{"A", "Z"} {
+		d.mkdir("/" + n)
+		d.mkdir("/" + n + "/Proxy")
+		d.add("/"+n+"/Proxy/"+n+".mov", d.add("/"+n+"/"+n+".mp4", "11"+n))
 	}
-	d.add("/A/Proxy/A.mov", d.add("/A/A.mp4", "11"))
 	d.settle()
 	d.remove("/A/Proxy/A.mov")
+	d.remove("/Z/Proxy/Z.mov")
+	moved, want := "", ""
 	d.walkWith(func(dir string) {
-		if dir == "Z" { // the last one is looked at first
-			d.move("/A/A.mp4", "/Z/A.mp4")
+		if last := map[string]string{"A": "Z", "Z": "A"}[dir]; last != "" && moved == "" { // which one is first depends on the file system
+			moved = dir + "/" + last + ".mp4"
+			d.move("/"+last+"/"+last+".mp4", "/"+moved)
+			want = dir + "/A.mp4 taken," + dir + "/Z.mp4 taken"
 		}
 	})
-	if got := d.none(); got != "Z/A.mp4 taken" {
-		t.Errorf("no small copy is wanted for %q", got)
+	if got := d.none(); got != want {
+		t.Errorf("no small copy is wanted for %q, want %q", got, want)
 	}
-	d.change("/Z/A.mp4", 1, "two")
-	d.move("/Z/A.mp4", "/$RECYCLE.BIN/$RA.mp4")
-	if d.walk(); !strings.Contains(d.none(), "RA.mp4 taken") {
-		t.Errorf("no small copy is wanted for %q, and the film is in the bin", d.none())
+	for _, change := range []bool{false, true} {
+		if change {
+			d.change("/"+moved, 1, "two")
+		}
+		d.move("/"+moved, "/$RECYCLE.BIN/$R.mp4")
+		if d.walk(); !strings.Contains(d.none(), "R.mp4 taken") {
+			t.Errorf("no small copy is wanted for %q, and the film is in the bin", d.none())
+		}
+		if !change {
+			d.move("/$RECYCLE.BIN/$R.mp4", "/"+moved)
+		}
 	}
-	d.remove("/$RECYCLE.BIN/$RA.mp4")
-	if d.walk(); d.none() != "" {
-		t.Errorf("no small copy is wanted for %q, but the film has gone", d.none())
+	d.remove("/$RECYCLE.BIN/$R.mp4")
+	if d.walk(); strings.Contains(d.none(), ",") {
+		t.Errorf("no small copy is wanted for %q, but one of the films has gone", d.none())
+	}
+}
+
+// A folder that nobody but an app has made goes when it is empty. One that somebody has
+// given its name stays.
+func TestCopyFolderMadeAgain(t *testing.T) {
+	for _, x := range []struct {
+		name  string
+		do    func(d *disk)
+		stays bool
+	}{
+		{"an app has made it", func(d *disk) {}, false},
+		{"somebody has given it another name", func(d *disk) { d.move("/W/Old", "/W/x"); d.move("/W/x", "/W/Old") }, true},
+		{"that was long ago", func(d *disk) {
+			d.s.pairs.mu.Lock()
+			d.s.pairs.back["W/Old"] = time.Now().Add(-61 * time.Minute)
+			d.s.pairs.mu.Unlock()
+		}, true},
+		{"there is something in it", func(d *disk) { d.add("/W/Old/notes.txt", "text") }, true},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			d := newDisk(t)
+			d.mkdir("/W")
+			d.again("/W/Old")
+			d.again("/W/Old/Proxy")
+			x.do(d)
+			d.s.tidy("W/Old/Proxy")
+			if d.there("W/Old/Proxy") || d.there("W/Old") != x.stays || !d.there("W") {
+				t.Errorf("there are now: the folder for small copies %v, the one above it %v (want %v), and the next one %v", d.there("W/Old/Proxy"), d.there("W/Old"), x.stays, d.there("W"))
+			}
+		})
+	}
+}
+
+// A folder that nobody can read, or notes that nobody can write, are not a reason to forget
+// that somebody does not want a small copy.
+func TestCopyTakenStays(t *testing.T) {
+	d := newDisk(t)
+	d.mkdir("/Footage/Day 1/Proxy")
+	d.add("/Footage/Day 1/Proxy/A001.mov", "their own")
+	d.remove("/Footage/Day 1/Proxy/A001.mov")
+	want := d.stat("/Footage/Day 1/A001.mov").Ver + " taken"
+	at := filepath.Join(d.dir, "Footage/Day 1")
+	if err := os.Chmod(at, 0); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { os.Chmod(at, 0o755) })
+	if _, err := os.ReadDir(at); err != nil { // an administrator can read everything
+		if d.walk(); d.none() != want {
+			t.Errorf("the folder cannot be read, and then no small copy is wanted for %q, want %q", d.none(), want)
+		}
+	}
+	os.Chmod(at, 0o755)
+
+	new := filepath.Join(d.dir, noneFile+".new")
+	if err := os.Mkdir(new, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.must("", "POST", "/v1/film?none=5-5&why=light", nil, nil)
+	if err := os.Remove(new); err != nil {
+		t.Fatal(err)
+	}
+	d.s.saveNone()
+	d.crash()
+	d.start()
+	if got, want := d.none(), "5-5 light,"+want; got != want {
+		t.Errorf("no small copy is wanted for %q, want %q", got, want)
+	}
+
+	// What is not true any more is not believed after a restart either.
+	d.walk() // there is no film like that
+	d.crash()
+	d.start()
+	if got := d.none(); got != want {
+		t.Errorf("no small copy is wanted for %q, want %q", got, want)
+	}
+	d.add("/Footage/Day 1/Proxy/A001.mov", "their own")
+	p := pairing{s: d.s, todo: map[string]spell{"Footage/Day 1": {}}}
+	p.step()
+	d.crash()
+	d.start()
+	if got := d.none(); got != "" {
+		t.Errorf("no small copy is wanted for %q, but it has one", got)
 	}
 }
 
@@ -867,7 +1304,8 @@ func TestCopyByItself(t *testing.T) {
 
 // People and programs do all of this in any order, and the power goes in between. In the
 // end every film has the small copy that was made of it, if nobody has taken that away,
-// no copy shows an older version of the film beside it, and nothing is lost.
+// no copy shows an older version of the film beside it, and nothing is lost. In half of
+// them many films are alike, as those of two cameras can be.
 func TestCopyAnyOrder(t *testing.T) {
 	first, n := 1, 24
 	if s := os.Getenv("SEED"); s != "" {
@@ -876,12 +1314,12 @@ func TestCopyAnyOrder(t *testing.T) {
 	for seed := first; seed < first+n; seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
-			anyOrder(t, rand.New(rand.NewPCG(uint64(seed), 7)))
+			anyOrder(t, rand.New(rand.NewPCG(uint64(seed), 7)), seed%2 == 0)
 		})
 	}
 }
 
-func anyOrder(t *testing.T, r *rand.Rand) {
+func anyOrder(t *testing.T, r *rand.Rand, alike bool) {
 	d := newDisk(t)
 	var story []string
 	t.Cleanup(func() {
@@ -917,6 +1355,11 @@ func anyOrder(t *testing.T, r *rand.Rand) {
 	isCopy := func(p string) bool { return strings.Contains(p, "/Proxy/") }
 	isFilm := func(p string) bool { return films.Wanted(p) }
 	copies, size := map[string]bool{}, 1 // the small copies we have added, and the length of the last film
+	next := func() {
+		if size++; alike {
+			size = 2 + r.IntN(2)
+		}
+	}
 	send := func(p, text, how string) (id string) {
 		id = NewID(20)
 		code := d.upload(id, p, text, fmt.Sprint(how, "&mtime=", then))
@@ -935,7 +1378,7 @@ func anyOrder(t *testing.T, r *rand.Rand) {
 			if d.do("GET", "/v1/stat?p="+q(p), nil, &there); there.Ver != "" {
 				how = "&replace=1&base=" + there.Ver
 			}
-			size++
+			next()
 			id := send(p, strings.Repeat("x", size), how)
 			if id == "" || r.IntN(4) == 0 {
 				continue
@@ -987,7 +1430,7 @@ func anyOrder(t *testing.T, r *rand.Rand) {
 			d.settle()
 		case 15: // a program changes a few bytes in a film
 			if there.Size > 1 {
-				size++
+				next()
 				story = append(story, fmt.Sprintf("a program changes %s, then it is %d long", p, size))
 				d.change(p, 1, strings.Repeat("y", size-1))
 			}
@@ -1042,13 +1485,18 @@ func anyOrder(t *testing.T, r *rand.Rand) {
 		}
 		return nil
 	})
+	for _, c := range all {
+		if strings.Contains(c.at, away) {
+			t.Errorf("%s was only to wait for its turn", c.at)
+		}
+	}
 	for _, f := range on {
 		up, belongs := wire.UploadOf(d.stat("/"+f.at).Ver), path.Join(path.Dir(f.at), "Proxy")
 		var beside, elsewhere []copied
 		for _, c := range all {
 			if path.Dir(c.at) == belongs && films.Alike(c.at, f.at) {
 				beside = append(beside, c)
-			} else if c.ours && c.upload == up && c.id.Same(f.id) {
+			} else if c.ours && c.upload == up && c.id.Same(f.id()) {
 				elsewhere = append(elsewhere, c)
 			}
 		}
@@ -1058,7 +1506,7 @@ func anyOrder(t *testing.T, r *rand.Rand) {
 				named = append(named, x)
 			}
 		}
-		right := func(c copied, f film) bool { return !c.ours || c.id.Same(f.id) }
+		right := func(c copied, f film) bool { return !c.ours || c.id.Same(f.id()) }
 		old := func(c copied, f film) bool { return c.ours && slices.Contains(f.of, c.upload) }
 		place := true
 		for _, c := range beside {
@@ -1070,10 +1518,16 @@ func anyOrder(t *testing.T, r *rand.Rand) {
 			}
 		}
 		why := d.s.pairs.why(f)
-		if len(beside) == 0 && len(elsewhere) > 0 && why != taken {
-			t.Errorf("%s has no small copy, although there is %s", f.at, elsewhere[0].at)
+		of := func(c copied) bool { // only one of the films with this name can have one
+			return !c.ours || slices.ContainsFunc(named, func(x film) bool { return old(c, x) || x.at != f.at && right(c, x) })
 		}
-		if slices.ContainsFunc(beside, func(c copied) bool { return right(c, f) }) && why == taken {
+		if !slices.ContainsFunc(beside, of) && len(elsewhere) > 0 && why != taken {
+			t.Errorf("%s does not have its small copy, although that is there: %s", f.at, elsewhere[0].at)
+		}
+		others := func(c copied) bool {
+			return !old(c, f) && slices.ContainsFunc(named, func(x film) bool { return old(c, x) })
+		}
+		if slices.ContainsFunc(beside, func(c copied) bool { return right(c, f) && !others(c) }) && why == taken {
 			t.Errorf("%s has a small copy, and is to have none", f.at)
 		}
 		if place && why == "" {

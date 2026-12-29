@@ -11,12 +11,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 )
 
@@ -876,6 +878,65 @@ func TestDeletedUnderAChange(t *testing.T) {
 	d.s.purgeNow()
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Fatalf("it is still there: %v", err)
+	}
+}
+
+// When the older versions take too much room, what our app can make again goes first, and
+// not the work of a colleague from the day before.
+func TestOlderGoes(t *testing.T) {
+	was := mostOlder
+	t.Cleanup(func() { mostOlder = was })
+	mostOlder = 5
+	d := newDisk(t)
+	d.mkdir("/W")
+	d.mkdir("/W/Proxy")
+	older := func(day string) string { return filepath.Join(d.dir, olderDir, day) }
+	kept := func() string {
+		var all []string
+		for _, day := range d.s.olderDays() {
+			names, _ := os.ReadDir(older(day))
+			for _, x := range names {
+				b, _ := os.ReadFile(filepath.Join(older(day), x.Name()))
+				if strings.Contains(string(b), "udta") {
+					b = []byte("ours")
+				}
+				all = append(all, string(b))
+			}
+		}
+		slices.Sort(all)
+		return strings.Join(all, ",")
+	}
+	d.add("/W/cut.prproj", "Mia's work")
+	d.replace("/W/cut.prproj", "Mia's")
+	now := time.Now()
+	if err := os.Rename(older(now.UTC().Format(time.DateOnly)), older(now.Add(-24*time.Hour).UTC().Format(time.DateOnly))); err != nil {
+		t.Fatal(err)
+	}
+	var last string
+	for i := range 3 {
+		d.add("/W/Proxy/A.mov", small(films.ID{Size: int64(i), MTime: then}, ""))
+		last = d.stat("/W/Proxy/A.mov").Ver
+		d.remove("/W/Proxy/A.mov")
+	}
+	d.add("/W/Proxy/B.mov", "their own")
+	d.remove("/W/Proxy/B.mov")
+	if d.s.purgeNow(); kept() != "Mia's work,ours,ours,ours,their own" {
+		t.Errorf("there is room for all of them, but kept are %s", kept())
+	}
+	d.must("", "GET", "/v1/file?p=/W/Proxy/A.mov&v="+last, nil, nil) // whoever has it open can go on
+	mostOlder = 2
+	if d.s.purgeNow(); kept() != "Mia's work,their own" {
+		t.Errorf("there is room for two, and kept are %s", kept())
+	}
+	d.add("/W/Proxy/A.mov", small(films.ID{Size: 9, MTime: then}, ""))
+	d.remove("/W/Proxy/A.mov")
+	at := older(now.UTC().Format(time.DateOnly)) + aside
+	if err := os.Rename(at, older(now.Add(-keepOlder-48*time.Hour).UTC().Format(time.DateOnly))+aside); err != nil {
+		t.Fatal(err)
+	}
+	mostOlder = 5
+	if d.s.purgeNow(); kept() != "Mia's work,their own" {
+		t.Errorf("a month later there are still %s", kept())
 	}
 }
 

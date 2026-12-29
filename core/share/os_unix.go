@@ -16,8 +16,8 @@ func isFull(err error) bool {
 	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
-// space returns the disk's size and what is free on it.
-func space(dir string) (size, free int64) {
+// diskSpace returns the disk's size and what is free on it.
+func diskSpace(dir string) (size, free int64) {
 	var st syscall.Statfs_t
 	if syscall.Statfs(dir, &st) != nil {
 		return 0, 0

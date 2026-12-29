@@ -150,6 +150,7 @@ func Open(dir, name, token string) (_ *Server, err error) {
 		return nil, err
 	}
 	s.safe.sync = func() error { return syncDisk(s.top, s.notes.log.Load(), s.held[0]) }
+	s.openPairs()
 	s.settleOld()
 	if err := s.notes.fold(); err != nil {
 		log.Printf("the notes stay as they are: %v", err)
@@ -158,7 +159,6 @@ func Open(dir, name, token string) (_ *Server, err error) {
 		return nil, err
 	}
 	s.sweepLooks()
-	s.openPairs()
 	go s.purgeNow()
 	go s.watching()
 	s.running.Add(1)
@@ -510,8 +510,10 @@ func (s *Server) postRemove(who person, w http.ResponseWriter, r *http.Request) 
 	}
 	if err := s.changing(func() error {
 		then := func() {}
-		if arg(r, "newer") == "" { // otherwise our app has a newer one for its place
+		if arg(r, "newer") == "" {
 			then = s.taking(rel)
+		} else if s.handOn(rel, arg(r, "v")) { // our app has a newer one for its place
+			return refuse(wire.Changed, "%s", outside(rel)) // it has not gone, but is somewhere else now
 		}
 		err := s.remove(who, rel, arg(r, "v"), arg(r, "dir") != "", arg(r, "quiet") != "")
 		if err == nil {

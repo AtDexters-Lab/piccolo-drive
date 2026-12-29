@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,6 +150,135 @@ func TestLend(t *testing.T) {
 	ask("/V/last.mp4", owners, "")
 }
 
+// The box does not look at very many films for one question, not at all if nobody waits
+// for the answer, and it lets others go first.
+func TestLendInPassing(t *testing.T) {
+	d := newDisk(t)
+	d.mkdir("/W")
+	d.mkdir("/W/Proxy")
+	for i := range 25 {
+		n := fmt.Sprintf("W/%02d.mp4", i)
+		d.add("/"+n, strings.Repeat("1", i+1))
+		d.earlier(n, time.Duration(30-i)*time.Hour)
+	}
+	d.settle()
+	proxy := func(i int) string { return filepath.Join(d.dir, fmt.Sprintf("W/Proxy/%02d.mov", i)) }
+	for i := 5; i < 25; i++ { // the box has not noticed them yet
+		if err := os.WriteFile(proxy(i), []byte("theirs"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := d.wants("a", 99); got != "" {
+		t.Errorf("it has looked at more than 20 for %s", got)
+	}
+	if err := os.Remove(proxy(5)); err != nil {
+		t.Fatal(err)
+	}
+	gone, stop := context.WithCancel(context.Background())
+	stop()
+	if f, ok := d.s.lend(gone, "a", 99); ok {
+		t.Errorf("%s for a computer that does not wait any more", f.at)
+	}
+	d.playing(func() {
+		if got := d.wants("a", 99); got != "/W/05.mp4" {
+			t.Errorf("a gets %q", got)
+		}
+	})
+}
+
+// playing does something while somebody plays a film. That goes first.
+func (d *disk) playing(f func()) {
+	d.t.Helper()
+	leave := d.s.gate.enter(wire.Waiting)
+	go func() {
+		for range 40 {
+			d.s.gate.moved.Store(time.Now().UnixNano())
+			time.Sleep(5 * time.Millisecond)
+		}
+		leave()
+	}()
+	at := time.Now()
+	f()
+	if took := time.Since(at); took < 150*time.Millisecond {
+		d.t.Errorf("that took %v, although somebody is playing a film", took)
+	}
+}
+
+// Small copies are not to take the room that people need for what they save.
+func TestLendLeavesRoom(t *testing.T) {
+	var size, free atomic.Int64
+	keep, was := KeepFree, space
+	t.Cleanup(func() { KeepFree, space = keep, was }) // after the box has ended
+	KeepFree, space = 50, func(string) (int64, int64) { return size.Load(), free.Load() }
+	size.Store(1000)
+	free.Store(1000)
+	d := newDisk(t)
+	d.settle()
+	for _, x := range []struct {
+		size, free int64
+		want       string
+	}{{1000, 49, ""}, {1000, 50, owners}, {400, 39, ""}, {400, 40, owners}} {
+		size.Store(x.size)
+		free.Store(x.free)
+		d.long()
+		if got := d.wants("a", 99); got != x.want {
+			t.Errorf("%d of %d are free: %q, want %q", x.free, x.size, got, x.want)
+		}
+	}
+}
+
+// Before the box names a film, it finds out whether that is small enough as it is.
+func TestWeigh(t *testing.T) {
+	d := newDisk(t)
+	d.mkdir("/W")
+	d.mkdir("/V")
+	for i, n := range []string{"light", "heavy", "other"} {
+		d.add("/W/"+n+".mp4", movie(2, 3e6+i))
+		d.earlier("W/"+n+".mp4", time.Duration(i+2)*time.Hour)
+	}
+	p := d.look("W")
+	if got := d.wants("a", 1e9); got != "" {
+		t.Errorf("%s is named already", got)
+	}
+	d.move("/W/light.mp4", "/V/light.mp4")
+	d.move("/W/heavy.mp4", "/V/heavy.mp4")
+	d.replace("/W/other.mp4", movie(4, 6e6+9)) // if the first one were as long, it would be light
+	d.earlier("W/other.mp4", 2*time.Hour)
+	d.playing(func() { d.s.weigh(p.some[0]) })
+	for _, f := range p.some {
+		d.s.weigh(f)
+	}
+	if got, want := d.none(), fmt.Sprintf("3000000-%d light", then); got != want {
+		t.Errorf("no small copy is wanted for %q, want %q", got, want)
+	}
+	d.look("V")
+	d.look("W")
+	if got := d.lacks(); got != "V/heavy.mp4,W/other.mp4" {
+		t.Errorf("these need one: %s", got)
+	}
+	if got := []string{d.wants("a", 1e9), d.wants("b", 1e9)}; got[0] != "/V/heavy.mp4" || got[1] != "" {
+		t.Errorf("the box names %q", got)
+	}
+}
+
+// The box does that by itself, too.
+func TestWeighByItself(t *testing.T) {
+	hurry(t)
+	d := newDisk(t)
+	d.mkdir("/W")
+	d.add("/W/light.mp4", movie(2, 3e6))
+	d.add("/W/heavy.mp4", movie(2, 3e6+1))
+	d.earlier("W/light.mp4", 2*time.Hour)
+	d.earlier("W/heavy.mp4", 2*time.Hour)
+	d.until("a film is named", func() bool { return d.wants("a", 1e9) == "/W/heavy.mp4" })
+	d.until("the other one is known", func() bool { return strings.Contains(d.none(), "light") })
+	d.crash()
+	d.start()
+	if !strings.Contains(d.none(), "light") {
+		t.Error("that was not written down")
+	}
+}
+
 // As long as a computer is at work on a film, it hears where that is, and whether it still
 // needs a small copy.
 func TestLent(t *testing.T) {
@@ -198,6 +328,30 @@ func TestLent(t *testing.T) {
 			}
 		})
 	}
+	t.Run("its folder is moving this very moment", func(t *testing.T) {
+		d := newDisk(t)
+		d.mkdir("/W")
+		d.add("/W/A.mp4", "11")
+		ver := d.stat("/W/A.mp4").Ver
+		d.s.shape.Lock()
+		at, to := filepath.Join(d.dir, "W"), filepath.Join(d.dir, "X")
+		if err := os.Rename(at, to); err != nil {
+			t.Fatal(err)
+		}
+		said := make(chan string)
+		go func() { said <- d.still("a", "/W/A.mp4", ver) }()
+		select {
+		case got := <-said:
+			t.Errorf("a hears %q", got)
+			go func() { said <- "" }()
+		case <-time.After(100 * time.Millisecond):
+		}
+		os.Rename(to, at)
+		d.s.shape.Unlock()
+		if got := <-said; got != "/W/A.mp4" {
+			t.Errorf("then a hears %q", got)
+		}
+	})
 	t.Run("the owner's", func(t *testing.T) {
 		d := newDisk(t)
 		d.settle()

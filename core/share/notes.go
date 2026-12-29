@@ -476,19 +476,21 @@ func (n *notes) about(rel string) (note, bool) {
 	return x, ok
 }
 
-// began reports whether there is a file that is this upload, or was it at first.
-func (n *notes) began(id string) bool {
+// strike takes those uploads out of ids of which there is a file, or one that was it at
+// first.
+func (n *notes) strike(ids map[string]bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.at[id] != "" {
-		return true
-	}
-	for _, x := range n.m {
-		if len(x.Was) > 0 && x.Was[0] == id {
-			return true
+	for id := range ids {
+		if n.at[id] != "" {
+			delete(ids, id)
 		}
 	}
-	return false
+	for _, x := range n.m {
+		if len(x.Was) > 0 {
+			delete(ids, x.Was[0])
+		}
+	}
 }
 
 // find returns where an upload is now that is complete, or "".

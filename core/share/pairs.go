@@ -28,8 +28,9 @@ import (
 // A copy says itself which film it shows. Only copies that our app has made, and that
 // were added through a link, are ever touched. Nothing is deleted: a copy that shows an
 // older film goes aside like any file that is replaced. If a program has only changed
-// parts of the film since, the copy stays until there is a better one. Mostly it has
-// written something about the film into it, and the pictures are the same.
+// parts of the film since, or that is not known, the copy stays until there is a better
+// one. Mostly a program has written something about the film into it, and the pictures are
+// the same.
 
 // Pace is how soon the box looks after films and their small copies. Only tests change it.
 var Pace = struct {
@@ -46,6 +47,7 @@ var Pace = struct {
 type pairs struct {
 	mu      sync.Mutex
 	marks   map[string]shown     // what small copies show, by their version
+	heavy   map[string]bool      // films that are too big without a small copy, by their version
 	none    map[string]string    // why films are to have no copy, see never
 	changed bool                 // none is not on the disk like this
 	lacking map[string][]film    // films that need a copy, by their folder
@@ -57,18 +59,19 @@ type pairs struct {
 
 // film is a film that is to have a small copy.
 type film struct {
-	at    string // on the disk
-	ver   string
-	of    []string // the upload that has brought it, and before that those it was, see note.Was
-	id    films.ID
-	added int64 // when that was, or 0 if the owner has put it there
+	at string // on the disk
+	wire.Entry
+	of   []string // the upload that has brought it, and before that those it was, see note.Was
+	came int64    // when that was, or 0 if the owner has put it there
 }
+
+func (f film) id() films.ID { return films.Of(f.Entry) }
 
 // itself is a name for a film that stays the same when it is moved, or when a program
 // changes parts of it. The same film elsewhere on the disk has another one.
 func (f film) itself() string {
 	if len(f.of) == 0 {
-		return f.ver
+		return f.Ver
 	}
 	return f.of[0]
 }
@@ -95,12 +98,16 @@ const taken = "taken"
 
 const noneFile = own + "/films.json"
 
+// away is at the end of the name of a small copy whose place another one gets first. It is
+// there for a moment only.
+const away = "~moving"
+
 // backFor is how long a folder counts as made again. After that it is somebody's.
 const backFor = time.Hour
 
 func (s *Server) openPairs() {
 	p := &s.pairs
-	p.marks, p.none = map[string]shown{}, map[string]string{}
+	p.marks, p.none, p.heavy = map[string]shown{}, map[string]string{}, map[string]bool{}
 	p.lacking, p.back, p.loans = map[string][]film{}, map[string]time.Time{}, map[string]loan{}
 	b, err := s.root.ReadFile(noneFile)
 	if err == nil {
@@ -135,13 +142,16 @@ func (s *Server) saveNone() {
 	}
 	if err != nil {
 		log.Printf("which films are to have no small copy could not be noted: %v", err)
+		p.mu.Lock()
+		p.changed = true // the next time, then
+		p.mu.Unlock()
 	}
 }
 
 // never notes that a film is to have no small copy. If somebody has taken it away, that
 // holds for this film, and otherwise for its content, wherever that is.
 func (p *pairs) never(f film, why string) {
-	k := f.id.String()
+	k := f.id().String()
 	if why == taken {
 		k = f.itself()
 	}
@@ -156,7 +166,7 @@ func (p *pairs) never(f film, why string) {
 func (p *pairs) why(f film) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return cmp.Or(p.none[f.itself()], p.none[f.id.String()])
+	return cmp.Or(p.none[f.itself()], p.none[f.id().String()])
 }
 
 // put notes that a film has a small copy beside it. If somebody has taken one away before,
@@ -189,10 +199,9 @@ func (s *Server) filmAt(at string) (f film, ok bool) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return f, false
 	}
-	e := s.entry(at, fi)
-	f = film{at: at, ver: e.Ver, id: films.Of(e)}
+	f = film{at: at, Entry: s.entry(at, fi)}
 	if x, added := s.notes.get(at, fi); added {
-		f.of, f.added = append(slices.Clone(x.Was), wire.UploadOf(x.Ver)), x.At
+		f.of, f.came = append(slices.Clone(x.Was), wire.UploadOf(x.Ver)), x.At
 	}
 	return f, true
 }
@@ -210,9 +219,11 @@ func (s *Server) wasBefore(rel, ver string) []string {
 	return all
 }
 
+// copyAt returns what has the name of a small copy. Even if that is a folder, or a link
+// that the owner has made, no other can have this place.
 func (s *Server) copyAt(at string) (c smallCopy, ok bool) {
 	fi, err := s.root.Lstat(at)
-	if err != nil || !fi.Mode().IsRegular() || !films.Kind(at) {
+	if err != nil || !films.Kind(at) {
 		return c, false
 	}
 	c.at = at
@@ -267,17 +278,22 @@ func (s *Server) filmsComing(dir string) (all []film) {
 	return all
 }
 
-func coming(a *arrival) film { return film{at: a.place(), ver: a.ver(), of: []string{a.id}} }
+func coming(a *arrival) film {
+	return film{at: a.place(), Entry: wire.Entry{Ver: a.ver()}, of: []string{a.id}}
+}
 
 // copiesFor returns the folder for the small copies of a film, whatever capitals its name
-// has, and what is there for this film. comes is true if there is one on its way.
-func (s *Server) copiesFor(at string) (dir string, all []smallCopy, comes bool) {
+// has, and what is there for this film. full is true if there is one on its way, or if
+// that folder cannot be, because something else has its name.
+func (s *Server) copiesFor(at string) (dir string, all []smallCopy, full bool) {
 	dir = path.Join(path.Dir(at), films.Folder)
 	names, _ := s.namesIn(path.Dir(at))
 	for _, d := range names {
-		if d.IsDir() && isProxy(d.Name()) {
-			dir = path.Join(path.Dir(at), d.Name())
-			break
+		if isProxy(d.Name()) {
+			dir, full = path.Join(path.Dir(at), d.Name()), !d.IsDir()
+			if !full {
+				break
+			}
 		}
 	}
 	names, _ = s.namesIn(dir)
@@ -288,7 +304,7 @@ func (s *Server) copiesFor(at string) (dir string, all []smallCopy, comes bool) 
 			}
 		}
 	}
-	return dir, all, slices.ContainsFunc(s.arrivals.in(dir), func(a *arrival) bool { return films.Alike(a.place(), at) })
+	return dir, all, full || slices.ContainsFunc(s.arrivals.in(dir), func(a *arrival) bool { return films.Alike(a.place(), at) })
 }
 
 // taking is called when somebody is about to delete something, or to move it. What it
@@ -302,7 +318,9 @@ func (s *Server) taking(rel string) (then func()) {
 		had := map[string]bool{}
 		names, _ := s.namesIn(rel)
 		for _, d := range names {
-			had[films.Key(d.Name())] = films.Kind(d.Name())
+			if films.Kind(d.Name()) {
+				had[films.Key(d.Name())] = true
+			}
 		}
 		names, _ = s.namesIn(path.Dir(rel))
 		for _, d := range names {
@@ -336,10 +354,21 @@ func (s *Server) taking(rel string) (then func()) {
 
 // shows reports whether a small copy with the right name is one of this film. If somebody
 // else has made it, they know.
-func (c smallCopy) shows(f film) bool { return !c.ours || c.id.Same(f.id) }
+func (c smallCopy) shows(f film) bool { return !c.ours || c.id.Same(f.id()) }
+
+// names reports whether it says that it was made of this film. Without that it can also be
+// one of another film: two cameras can write films of the same size in the same second.
+func (c smallCopy) names(f film) bool { return c.upload != "" && slices.Contains(f.of, c.upload) }
+
+// serves reports whether a film that has this one needs no other that was made of it.
+func (c smallCopy) serves(f film) bool { return !c.ours || c.names(f) }
 
 // nearly reports whether it is one of this film before a program has changed parts of it.
-func (c smallCopy) nearly(f film) bool { return c.ours && slices.Contains(f.of, c.upload) }
+// Those of older versions of our app, and those of films that the owner has put there, do
+// not say which film they were made of. Then nobody knows.
+func (c smallCopy) nearly(f film) bool { return c.ours && (c.upload == "" || c.names(f)) }
+
+func (c smallCopy) isAway() bool { return c.ours && strings.HasSuffix(films.Stem(c.at), away) }
 
 // moved follows a folder, so that we know where the films in it are.
 func (p *pairs) moved(rel, to string) {
@@ -383,6 +412,7 @@ type pairing struct {
 	all  []string             // folders that are still to be looked at, when it is all of the disk
 	next time.Time            // when that is to begin
 	gone map[string]bool      // those in none that were not found yet on the way
+	some []film               // films without a small copy that are still to be weighed
 }
 
 // spell is when something began, and when it last went on.
@@ -466,6 +496,13 @@ func (p *pairing) step() (wait time.Duration) {
 		}
 		return 0
 	}
+	if n := len(p.some); n > 0 {
+		s.weigh(p.some[n-1])
+		if p.some = p.some[:n-1]; n == 1 {
+			s.saveNone()
+		}
+		return 0
+	}
 	if wait > 0 {
 		return wait
 	}
@@ -480,17 +517,50 @@ func (p *pairing) step() (wait time.Duration) {
 		}
 	}
 	clear(s.pairs.marks) // what is still there comes back on the way
+	clear(s.pairs.heavy)
 	clear(s.pairs.lacking)
 	maps.DeleteFunc(s.pairs.back, func(_ string, t time.Time) bool { return time.Since(t) > backFor })
 	maps.DeleteFunc(s.pairs.loans, func(_ string, x loan) bool { return len(x.bad) == 0 && now.After(x.until) })
 	return 0
 }
 
+// weigh finds out whether a film is small enough without a small copy, if it says itself
+// how long it is. So nobody has to fetch all of it for that.
+func (s *Server) weigh(f film) {
+	p := &s.pairs
+	p.mu.Lock()
+	known := p.heavy[f.Ver]
+	p.mu.Unlock()
+	if known {
+		return
+	}
+	s.gate.step(wire.Spare)
+	if at := s.notes.find(wire.UploadOf(f.Ver)); at != "" {
+		f.at = at // somebody has moved it meanwhile
+	}
+	x, err := s.root.OpenFile(f.at, toRead, 0)
+	if err != nil {
+		return // it is not there any more, or tomorrow it can be read
+	}
+	defer x.Close()
+	if fi, err := x.Stat(); err != nil || s.entry(f.at, fi).Ver != f.Ver {
+		return
+	}
+	if films.Light(f.Size, films.Length(x, f.Size)) {
+		p.never(f, "light")
+		return
+	}
+	p.mu.Lock()
+	p.heavy[f.Ver] = true
+	p.mu.Unlock()
+}
+
 // forgetNone drops films from none that are not on the disk any more.
 func (s *Server) forgetNone(gone map[string]bool) {
+	s.notes.strike(gone) // they are in a bin, or somebody has moved them past us
 	for k := range gone {
-		if s.arrivals.get(k) != nil || s.notes.began(k) {
-			continue // it is still arriving, or in a bin, or somebody has moved it past us
+		if s.arrivals.get(k) != nil {
+			continue // it is still arriving
 		}
 		s.pairs.mu.Lock()
 		delete(s.pairs.none, k)
@@ -511,6 +581,7 @@ func (p *pairing) pair(dir string) (folders []string) {
 	}
 	var all []film
 	var copies []string
+	folder, full := false, false // full is as in copiesFor
 	for _, d := range names {
 		at := path.Join(dir, d.Name())
 		if d.IsDir() && isProxy(d.Name()) {
@@ -518,6 +589,9 @@ func (p *pairing) pair(dir string) (folders []string) {
 			for _, d := range names {
 				copies = append(copies, path.Join(at, d.Name()))
 			}
+			folder = true
+		} else if isProxy(d.Name()) {
+			full = true
 		} else if d.IsDir() && !films.Closed(d.Name()) && (dir != "." || !neverShown(d.Name())) {
 			folders = append(folders, at)
 		} else if f, ok := s.filmAt(at); ok {
@@ -529,7 +603,7 @@ func (p *pairing) pair(dir string) (folders []string) {
 		k := films.Key(f.at)
 		named[k] = append(named[k], f)
 		delete(p.gone, f.itself())
-		delete(p.gone, f.id.String())
+		delete(p.gone, f.id().String())
 	}
 	there, right := map[string]bool{}, map[string]bool{} // small copies with these names
 	old := map[string]bool{}                             // films that have one, but of before a program has changed them
@@ -541,62 +615,93 @@ func (p *pairing) pair(dir string) (folders []string) {
 		} else if !ok {
 			continue
 		}
-		k, stays := films.Key(at), false
+		k := films.Key(at)
+		var of, mixed []film // those beside it that it can be of
 		for _, f := range named[k] {
 			there[k] = true
-			if !c.shows(f) && !c.nearly(f) {
-				continue
+			switch {
+			case !c.shows(f) && !c.nearly(f):
+			case s.mixedUp(c, f):
+				mixed = append(mixed, f)
+			default:
+				of = append(of, f)
 			}
-			if stays = true; c.shows(f) {
+		}
+		if c.ours && len(of) == 0 {
+			if _, ok := s.filmOf(c.shown); ok || there[k] || c.isAway() { // otherwise its film is gone. Many keep the small copies.
+				if p.astray(c) {
+					continue
+				}
+			}
+			of = mixed // there is no place for it at its own film
+		}
+		for _, f := range of {
+			if c.shows(f) {
 				right[k] = true
 			} else {
 				old[f.at] = true
 			}
 			s.pairs.put(f)
 		}
-		if c.ours && !stays {
-			if _, ok := s.filmOf(c.shown); ok || there[k] {
-				p.astray(c) // otherwise its film is gone. Many keep the small copies.
-			}
-		}
 	}
 	all = slices.DeleteFunc(all, func(f film) bool {
 		k := films.Key(f.at)
 		has := there[k] && !old[f.at] || right[k] // or a film with the same name has, and there is no place for another
-		return has || films.Raw(f.at) || len(s.arrivals.allAt(f.at)) > 0 || s.pairs.why(f) != ""
+		return has || full && !folder || films.Raw(f.at) || len(s.arrivals.allAt(f.at)) > 0 || s.pairs.why(f) != ""
 	})
 	s.pairs.mu.Lock()
 	if delete(s.pairs.lacking, dir); len(all) > 0 {
 		s.pairs.lacking[dir] = all
 	}
 	s.pairs.mu.Unlock()
+	p.some = append(p.some, all...)
 	return folders
 }
 
+// mixedUp reports whether a small copy beside a film belongs to another one that is like
+// it, and has none. That happens when two films change names. If somebody has copied a
+// folder with both, the copies there name the first films, but those have their own.
+func (s *Server) mixedUp(c smallCopy, f film) bool {
+	if c.upload == "" || c.names(f) {
+		return false
+	}
+	x, ok := s.filmOf(c.shown)
+	if !ok {
+		return false
+	}
+	// This is where that one mostly has its own. In a moment bring looks for others, too.
+	y, ok := s.copyAt(path.Join(path.Dir(x.at), path.Base(path.Dir(c.at)), films.Stem(path.Base(x.at))+path.Ext(c.at)))
+	return !ok || !y.serves(x)
+}
+
 // astray is for a small copy of ours that shows none of the films beside it, although
-// some may have its name.
-func (p *pairing) astray(c smallCopy) {
+// some may have its name, or that belongs to another one. gone is false if it has to stay.
+func (p *pairing) astray(c smallCopy) (gone bool) {
 	s := p.s
 	err := s.inTurn(func() error {
 		if now, ok := s.copyAt(c.at); !ok || now != c {
-			return nil // it is another one by now
+			gone = true // it is another one by now
+			return nil
 		}
 		if f, ok := s.filmOf(c.shown); ok && s.pairs.why(f) != taken {
-			if there, err := s.bring(c, f.at); there || err != nil {
-				if err == nil {
+			if there, err := s.bring(c, f); there || err != nil {
+				if gone = err == nil; gone {
 					p.left[path.Dir(c.at)] = time.Now()
 				}
 				return err
 			}
 		}
-		if s.outdated(c) {
-			return s.makeWay(c)
+		if s.outdated(c, "") || c.isAway() {
+			err := s.makeWay(c)
+			gone = err == nil
+			return err
 		}
 		return nil
 	})
 	if err != nil && s.ctx.Err() == nil {
 		log.Printf("the small copy %s stays where it is: %v", outside(c.at), err)
 	}
+	return gone
 }
 
 // filmOf returns the film that a small copy shows. That is only certain if we know which
@@ -616,31 +721,21 @@ func (s *Server) filmOf(is shown) (f film, ok bool) {
 	return f, false
 }
 
-// bring puts a small copy beside its film. there is false if that cannot be, because the
-// film has another one, or a film with the same name has. The caller holds turn.
-func (s *Server) bring(c smallCopy, film string) (there bool, err error) {
-	dir, all, comes := s.copiesFor(film)
-	to := path.Join(dir, films.Stem(path.Base(film))+path.Ext(c.at))
-	if to == c.at {
-		return true, nil // the film is still arriving
-	}
-	all = slices.DeleteFunc(all, func(y smallCopy) bool { return y.at == c.at }) // then only the capitals of its name are to change
-	if served(c, all, comes) {
+// bring puts a small copy beside f, its film. there is false if that cannot be, because
+// the film has another one, or a film with the same name has. The caller holds turn.
+func (s *Server) bring(c smallCopy, f film) (there bool, err error) {
+	dir, all, full := s.copiesFor(f.at)
+	if full || slices.ContainsFunc(all, func(y smallCopy) bool { return y.serves(f) }) {
 		return false, nil
 	}
 	for _, y := range all {
-		f, ok := s.filmOf(y.shown)
-		dir, others, comes := "", []smallCopy(nil), false
-		if ok {
-			dir, others, comes = s.copiesFor(f.at)
-		}
-		switch {
-		case ok && dir == path.Dir(y.at) && films.Alike(y.at, f.at):
-			return false, nil // it is right there
-		case ok && s.pairs.why(f) != taken && !served(y, others, comes):
+		switch x, ok := s.filmOf(y.shown); {
+		case ok && path.Dir(x.at) == path.Dir(f.at) && films.Alike(y.at, x.at):
+			return false, nil // it is right there: two films have the same name
+		case ok:
 			// Films have changed names among themselves. Its turn comes in a moment.
-			_, err = s.move(person{}, y.at, films.Stem(y.at)+"~"+path.Ext(y.at), y.ver, "", false, true, false, false)
-		case s.outdated(y):
+			_, err = s.move(person{}, y.at, films.Stem(y.at)+away+path.Ext(y.at), y.ver, "", false, true, false, false)
+		case s.outdated(y, f.at): // nothing is better for this film than its own one
 			err = s.makeWay(y)
 		default:
 			return false, nil
@@ -655,23 +750,35 @@ func (s *Server) bring(c smallCopy, film string) (there bool, err error) {
 		}
 		s.tell(path.Dir(dir))
 	}
+	to := path.Join(dir, films.Stem(path.Base(f.at))+path.Ext(c.at))
 	log.Printf("%s goes to %s, where its film is", outside(c.at), outside(to))
 	_, err = s.move(person{}, c.at, to, c.ver, "", false, true, false, false)
 	return err == nil, err
 }
 
-// served reports whether the film that a small copy shows has another one already. all are
-// those in the right place for it.
-func served(c smallCopy, all []smallCopy, comes bool) bool {
-	return comes || slices.ContainsFunc(all, func(y smallCopy) bool { return y.at != c.at && (!y.ours || y.id.Same(c.id)) })
+// handOn is called when a small copy is to make way for one of the film that is beside it
+// now. If its own film has only just got another name or place, it goes there at once, and
+// done is true. The caller holds turn.
+func (s *Server) handOn(rel, ver string) (done bool) {
+	c, ok := s.copyAt(rel)
+	if !ok || !c.ours || !wire.Seen(ver, c.ver) {
+		return false
+	}
+	f, ok := s.filmOf(c.shown)
+	if !ok || s.pairs.why(f) == taken || path.Dir(f.at) == path.Dir(path.Dir(rel)) && films.Alike(rel, f.at) {
+		return false
+	}
+	there, err := s.bring(c, f)
+	return there && err == nil
 }
 
 // outdated reports whether there are films with the name of a small copy of ours, and it
-// shows none of them. The caller holds turn.
-func (s *Server) outdated(c smallCopy) bool {
+// shows none of them, apart from the one at but: that gets a better one. The caller holds
+// turn.
+func (s *Server) outdated(c smallCopy, but string) bool {
 	dir := path.Dir(path.Dir(c.at))
 	all := s.filmsIn(dir, c.at)
-	if len(all) == 0 || slices.ContainsFunc(all, func(f film) bool { return c.shows(f) || c.nearly(f) }) {
+	if len(all) == 0 || slices.ContainsFunc(all, func(f film) bool { return f.at != but && (c.shows(f) || c.nearly(f)) }) {
 		return false
 	}
 	if slices.ContainsFunc(s.arrivals.in(dir), func(a *arrival) bool { return films.Alike(c.at, a.place()) }) {
@@ -679,11 +786,11 @@ func (s *Server) outdated(c smallCopy) bool {
 	}
 	// Our app sends small files first, so it can even be here before we have heard of
 	// its film.
-	return c.upload == "" || s.arrivals.get(c.upload) != nil || s.notes.isOver(c.upload) || time.Since(time.UnixMilli(c.added)) > Pace.Again
+	return but != "" || s.arrivals.get(c.upload) != nil || s.notes.isOver(c.upload) || time.Since(time.UnixMilli(c.added)) > Pace.Again
 }
 
 func (s *Server) makeWay(c smallCopy) error {
-	log.Printf("%s goes aside, because its film was replaced", outside(c.at))
+	log.Printf("%s goes aside, because it is not the one of the film beside it", outside(c.at))
 	return s.remove(person{}, c.at, c.ver, false, false)
 }
 

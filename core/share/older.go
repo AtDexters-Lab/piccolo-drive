@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
@@ -19,7 +20,16 @@ import (
 const (
 	olderDir  = own + "/older"
 	keepOlder = 30 * 24 * time.Hour
+
+	// Small copies of films that our app has made go into a folder of their own each day.
+	// They can be made again, so they are the first to go when all this takes too much room.
+	aside = "-small"
+)
+
+// Only tests change these.
+var (
 	mostOlder = 20_000 // files
+	space     = diskSpace
 )
 
 var goodVer = regexp.MustCompile(`^[uf][a-z0-9]{10,40}(-[0-9]+)?$`)
@@ -27,6 +37,11 @@ var goodVer = regexp.MustCompile(`^[uf][a-z0-9]{10,40}(-[0-9]+)?$`)
 // asideFor says where a file is kept that is about to be replaced or deleted.
 func (s *Server) asideFor(rel string, fi fs.FileInfo) (string, error) {
 	day := olderDir + "/" + time.Now().UTC().Format(time.DateOnly)
+	if isProxy(path.Base(path.Dir(rel))) {
+		if c, ok := s.copyAt(rel); ok && c.ours {
+			day += aside
+		}
+	}
 	if err := s.root.MkdirAll(day, 0o755); err != nil {
 		return "", err
 	}
@@ -128,7 +143,7 @@ func (s *Server) purgeNow() {
 		name string
 		size int64
 	}
-	var all []kept
+	var all, first []kept
 	var sum int64
 	last := time.Now().Add(-keepOlder).UTC().Format(time.DateOnly)
 	for _, day := range s.olderDays() {
@@ -142,13 +157,18 @@ func (s *Server) purgeNow() {
 		}
 		files, _ := d.ReadDir(-1)
 		d.Close()
+		to := &all
+		if strings.HasSuffix(day, aside) {
+			to = &first
+		}
 		for _, x := range files {
 			if fi, err := x.Info(); err == nil {
-				all = append(all, kept{olderDir + "/" + day + "/" + x.Name(), fi.Size()})
+				*to = append(*to, kept{olderDir + "/" + day + "/" + x.Name(), fi.Size()})
 				sum += fi.Size()
 			}
 		}
 	}
+	all = append(first, all...)
 	size, free := space(s.dir)
 	limit := (free + sum) / 10
 	if s.shares && free > size/10 {

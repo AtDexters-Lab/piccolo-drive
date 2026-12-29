@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AtDexters-Lab/piccolo-drive/core/films"
 	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 )
 
@@ -306,6 +307,20 @@ func TestHalfDone(t *testing.T) {
 		t.Fatalf("the added one reads %q", got)
 	}
 	d.must("", "POST", "/v1/move?p=/Raj/y.txt&to=/Raj/z.txt", nil, nil)
+
+	// The same with a small copy of a film.
+	d, _ = prepare()
+	d.must("", "POST", "/v1/mkdir?p=/Raj/Proxy", nil, nil)
+	copy := small(films.ID{Size: 1, MTime: 1}, "")
+	const z = "zzzzzzzzzzzzzzzzzzzz"
+	d.upload(z, "/Raj/Proxy/z.mov", copy, "")
+	begin(d, change{From: "Raj/Proxy/z.mov", To: "Raj/Proxy/a.mov"})
+	ok(renameFree(d.s.root, "Raj/Proxy/z.mov", stopover("Raj/Proxy/z.mov")))
+	d.write("Raj/Proxy/z.mov", "the owner's")
+	again(d)
+	if got := d.version("/Raj/Proxy/z.mov", "u"+z); got != copy {
+		t.Fatalf("the added one reads %q", got)
+	}
 
 	// A file is deleted. Before the last step the owner has put another one there.
 	for step := range 3 {

@@ -19,8 +19,8 @@ func isFull(err error) bool {
 	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL)
 }
 
-// space returns the disk's size and what is free on it.
-func space(dir string) (size, free int64) {
+// diskSpace returns the disk's size and what is free on it.
+func diskSpace(dir string) (size, free int64) {
 	p, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		return 0, 0
