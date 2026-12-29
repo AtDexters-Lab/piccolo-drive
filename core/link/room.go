@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,13 +21,51 @@ const leaveFree = 5 << 30
 // sent makes way for what comes next, so a program that writes faster than the
 // line waits a little instead of failing.
 type room struct {
-	free func() int64 // what is left on the disk with our folder; nil if nobody knows
-	c    *Cache
-	o    *Outbox
+	free  func() int64 // what is left on the disk with our folder; nil if nobody knows
+	c     *Cache
+	o     *Outbox
+	shelf atomic.Pointer[Shelf] // with the other disks that this computer uses
 
 	mu   sync.Mutex
 	at   time.Time
 	left int64 // what may still be written, as far as we know
+}
+
+// caches returns what this computer keeps of this disk, and then of the others.
+func (r *room) caches() []*Cache {
+	all := []*Cache{r.c}
+	if s := r.shelf.Load(); s != nil {
+		all = append(all, s.caches(r.c)...)
+	}
+	return all
+}
+
+// size is how much all of that is.
+func (r *room) size() (n int64) {
+	for _, c := range r.caches() {
+		n += c.Size()
+	}
+	return n
+}
+
+// shrink is like Cache.shrink, but if that is not enough, it goes on with what is kept of
+// other disks. What is still needed goes last, wherever it is from.
+func (r *room) shrink(n int64, all bool) (going int64, gone <-chan struct{}) {
+	caches := r.caches()
+	of := make([]int64, len(caches))
+	for _, last := range []bool{false, true} {
+		for i, c := range caches {
+			if last && !all || i > 0 && going >= n {
+				break
+			}
+			going -= of[i]
+			x, soon := c.shrink(n-going, last)
+			if of[i], going = x, going+x; i == 0 {
+				gone = soon
+			}
+		}
+	}
+	return going, gone
 }
 
 func (r *room) lookLocked() {
@@ -34,7 +73,7 @@ func (r *room) lookLocked() {
 		return
 	}
 	free := r.free()
-	r.left = free - min(leaveFree, (free+r.c.Size()+r.o.size(nil))/3)
+	r.left = free - min(leaveFree, (free+r.size()+r.o.size(nil))/3)
 	r.at = time.Now()
 }
 
@@ -60,7 +99,7 @@ func (r *room) clear(n int64) bool {
 	if r.lookLocked(); r.left >= n {
 		return true
 	}
-	going, _ := r.c.shrink(n-r.left, false)
+	going, _ := r.shrink(n-r.left, false)
 	r.at = time.Time{}
 	return r.left+going >= n
 }
@@ -79,7 +118,7 @@ func (r *room) take(ctx context.Context, d *Draft, n int64) error {
 			r.mu.Unlock()
 			return nil
 		}
-		going, gone := r.c.shrink(n-r.left, true)
+		going, gone := r.shrink(n-r.left, true)
 		if going > 0 {
 			r.at, began = time.Time{}, time.Now()
 		}
@@ -110,7 +149,7 @@ func (r *room) could(d *Draft, n int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lookLocked()
-	return r.left+r.c.Size()+r.o.size(d) >= n
+	return r.left+r.size()+r.o.size(d) >= n
 }
 
 // watch gives back what we keep if other programs fill up this computer.

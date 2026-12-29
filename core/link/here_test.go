@@ -843,18 +843,7 @@ func TestRoom(t *testing.T) {
 func TestSpare(t *testing.T) {
 	b, home := newBox(t, 4000, 0), t.TempDir()
 	b.write("/read.mov", noise(1, 5<<20))
-	used := func() (n int64) {
-		filepath.WalkDir(home, func(p string, e fs.DirEntry, err error) error {
-			if err == nil && e.Type().IsRegular() {
-				if fi, err := os.Stat(p); err == nil { // Windows' lists show old sizes of open files
-					n += fi.Size()
-				}
-			}
-			return nil
-		})
-		return n
-	}
-	d, err := Connect(b.link, "Mia", "mia-pc", home, Options{Keep: 60 << 20, Run: "one", Free: func() int64 { return 150<<20 - used() }})
+	d, err := Connect(b.link, "Mia", "mia-pc", home, Options{Keep: 60 << 20, Run: "one", Free: func() int64 { return 150<<20 - used(home) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -949,5 +938,76 @@ func TestSpare(t *testing.T) {
 	is("a program needs the room", "stays")
 	if n := d.C.Size(); n != 0 || !most() {
 		t.Errorf("%d bytes are left", n)
+	}
+}
+
+// used returns how much is in a folder on this computer.
+func used(home string) (n int64) {
+	filepath.WalkDir(home, func(p string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			if fi, err := os.Stat(p); err == nil { // Windows' lists show old sizes of open files
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+// This computer uses two disks. When somebody saves a film on one of them, what is kept here
+// of the other makes way, too: first what was only read, then a spare file, and last the
+// films that have to stay.
+func TestRoomForTwo(t *testing.T) {
+	const part = 256 << 10
+	const all = 120 * part // two thirds of it may be used
+	home, s := t.TempDir(), &Shelf{}
+	var ds [2]*Disk
+	for i := range ds {
+		b := newBox(t, 4000, 0)
+		b.write("/read.mov", noise(1, 10*part))
+		d, err := Connect(b.link, "Mia", "mia-pc", home, Options{Keep: 60 * part, Run: "one", Free: func() int64 { return all - used(home) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { empty(d) })
+		s.Add(fmt.Sprint("Disk ", i)).Set(d)
+		save(t, d, "/stays.mov", noise(2, 10*part))
+		d.Stay("/stays.mov", true)
+		sent(t, d)
+		ds[i] = d
+	}
+	one, two := ds[0], ds[1]
+	readAll(t, two, "/read.mov")
+	f, err := os.Create(filepath.Join(home, "spare"))
+	if err == nil {
+		err = f.Truncate(20 * part)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	spare := two.C.Spare(f.Name(), 20*part)
+	go func() { <-spare.Gone(); f.Close() }()
+	look := func() { // it would not do that at once
+		one.room.mu.Lock()
+		one.room.at = time.Time{}
+		one.room.mu.Unlock()
+	}
+	for i, x := range []struct {
+		n    int // what somebody saves on the first disk
+		left string
+	}{{0, "40 true true"}, {28, "40 true true"}, {38, "30 true true"}, {48, "10 true true"}, {68, "10 true false"}, {78, "0 false false"}} {
+		save(t, one, fmt.Sprintf("/own%d.mov", i), noise(uint64(i), x.n*part))
+		emptied(t, two)
+		if got := fmt.Sprint(two.C.Size()/part, here(t, two, "/stays.mov") != nil, here(t, one, "/stays.mov") != nil); got != x.left {
+			t.Errorf("after a film with %d parts there are %s, want %s", x.n, got, x.left)
+		}
+		sent(t, one)
+		look()
+		if !one.room.could(nil, 79*part) || one.room.could(nil, 81*part) {
+			t.Errorf("after a film with %d parts, a program may not save as much as it should", x.n)
+		}
+		one.C.shrink(all, false)
+		emptied(t, one)
+		look()
 	}
 }

@@ -184,6 +184,16 @@ func TestLendInPassing(t *testing.T) {
 			t.Errorf("a gets %q", got)
 		}
 	})
+
+	// Those that turned out to need none are not in the way of the others.
+	for i := 5; i < 25; i++ {
+		os.Remove(proxy(i))
+		d.must("", "POST", fmt.Sprintf("/v1/film?none=%d-%d&why=unknown", i+1, then), nil, nil, wire.HeaderDevice, "a")
+	}
+	d.long()
+	if got := d.wants("a", 99); got != "/W/04.mp4" {
+		t.Errorf("after them, a gets %q", got)
+	}
 }
 
 // playing does something while somebody plays a film. That goes first.

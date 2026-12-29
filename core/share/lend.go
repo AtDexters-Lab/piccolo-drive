@@ -96,7 +96,7 @@ func (s *Server) lend(ctx context.Context, to string, room int64) (f film, ok bo
 	p.mu.Lock()
 	for _, in := range p.lacking {
 		for _, f := range in {
-			if p.heavy[f.Ver] && f.Size <= room && time.Since(time.UnixMilli(f.came)) > Pace.Own && p.loans[f.Ver].free(to) {
+			if p.heavy[f.Ver] && p.whyLocked(f) == "" && f.Size <= room && time.Since(time.UnixMilli(f.came)) > Pace.Own && p.loans[f.Ver].free(to) {
 				all = append(all, f)
 			}
 		}

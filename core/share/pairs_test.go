@@ -526,6 +526,11 @@ func TestCopyOutdated(t *testing.T) {
 			d.change("/W/A.mp4", 1, "two")
 			d.change("/W/A.mp4", 2, "and once more")
 		}, "A.mp4 Proxy/A.mov=2", "W/A.mp4"},
+		{"and beside it is a duplicate of before", func(d *disk) {
+			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
+			d.add("/W/copy.mp4", "11")
+			d.change("/W/A.mp4", 1, "two")
+		}, "A.mp4 Proxy/A.mov=2 copy.mp4", "W/A.mp4,W/copy.mp4"},
 		{"a few bytes, then there is a new one, and then a few more", func(d *disk) {
 			d.add("/W/Proxy/A.mov", d.add("/W/A.mp4", "11"))
 			c := d.change("/W/A.mp4", 1, "two")
@@ -607,6 +612,29 @@ func TestCopyOutdated(t *testing.T) {
 			d.add("/W/Proxy/B.mov", d.add("/W/B.mp4", "333"))
 			d.move("/W/B.mp4", "/W/A.mp4")
 		}, "A.mp4 Proxy/A.mov=3", ""},
+		{"an older app has made the copies, and somebody has counted the films anew", func(d *disk) {
+			d.add("/W/1.mp4", "11")
+			d.add("/W/2.mp4", "222")
+			d.add("/W/Proxy/1.mov", small(films.ID{Size: 2, MTime: then}, ""))
+			d.add("/W/Proxy/2.mov", small(films.ID{Size: 3, MTime: then}, ""))
+			d.move("/W/2.mp4", "/W/3.mp4")
+			d.move("/W/1.mp4", "/W/2.mp4")
+		}, "2.mp4 3.mp4 Proxy/1.mov=2", "W/2.mp4,W/3.mp4"},
+		{"or two of them have changed names", func(d *disk) {
+			d.add("/W/1.mp4", "11")
+			d.add("/W/2.mp4", "222")
+			d.add("/W/Proxy/1.mov", small(films.ID{Size: 2, MTime: then}, ""))
+			d.add("/W/Proxy/2.mov", small(films.ID{Size: 3, MTime: then}, ""))
+			d.move("/W/2.mp4", "/W/x/2.mp4")
+			d.move("/W/1.mp4", "/W/2.mp4")
+			d.move("/W/x/2.mp4", "/W/1.mp4")
+		}, "1.mp4 2.mp4", "W/1.mp4,W/2.mp4"},
+		{"or there are two films of this name, and it shows one of them", func(d *disk) {
+			d.add("/W/1.mp4", "11")
+			d.add("/W/1.mxf", "222")
+			d.add("/W/copy.mp4", "11")
+			d.add("/W/Proxy/1.mov", small(films.ID{Size: 2, MTime: then}, ""))
+		}, "1.mp4 1.mxf Proxy/1.mov=2 copy.mp4", "W/copy.mp4"},
 		{"somebody else has made the copy", func(d *disk) {
 			d.add("/W/A.mp4", "11")
 			d.add("/W/Proxy/A.mov", "their own")
@@ -966,6 +994,16 @@ func TestCopyTaken(t *testing.T) {
 			d.add("/W/Proxy/C.mov", "their own")
 			d.remove("/W/Proxy/C.mov")
 		}, "W/C.mp4 taken"},
+		{"one of an older app, of nobody knows which film", func(d *disk) {
+			d.add("/W/C.mp4", "55555")
+			d.add("/W/Proxy/C.mov", small(films.ID{Size: 9, MTime: then}, ""))
+			d.remove("/W/Proxy/C.mov")
+		}, ""},
+		{"one of an older app, of this film", func(d *disk) {
+			d.add("/W/C.mp4", "55555")
+			d.add("/W/Proxy/C.mov", small(films.ID{Size: 5, MTime: then}, ""))
+			d.remove("/W/Proxy/C.mov")
+		}, "W/C.mp4 taken"},
 		{"the same film was copied to another folder, too", func(d *disk) {
 			d.mkdir("/W/x/Proxy")
 			c := d.add("/W/x/A.mp4", "11")
@@ -1062,7 +1100,7 @@ func TestCopyAnyFirst(t *testing.T) {
 				if c, ok := d.s.copyAt("W/Proxy/" + first + ".mov"); !ok || !c.ours {
 					t.Fatalf("there is no such small copy: %+v", c)
 				} else {
-					p.astray(c)
+					p.astray(c, "", false)
 				}
 				d.settle()
 				if got := d.tree("W"); got != x.after {
@@ -1588,7 +1626,7 @@ func TestCopyAtTheSameMoment(t *testing.T) {
 	}
 	d.replace("/W/Proxy/A.mov", d.add("/W/A.mp4", "333"))
 	p := pairing{s: d.s, left: map[string]time.Time{}}
-	p.astray(was)
+	p.astray(was, "", false)
 	if got := d.tree("W"); got != "A.mp4 B.mp4 Proxy/A.mov=3" {
 		t.Error(got)
 	}

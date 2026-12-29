@@ -115,6 +115,7 @@ func (pl *Place) Set(d *Disk) {
 		was.over = true
 	}
 	if d != nil {
+		d.room.shelf.Store(s)
 		u := &use{d: d, pl: pl}
 		u.ctx, u.cancel = context.WithCancel(context.Background())
 		pl.use = u
@@ -287,6 +288,18 @@ func (s *Shelf) find(ctx context.Context, p string) (pl *Place, u *use, inner st
 		}
 	}
 	return nil, nil, "", missing(p)
+}
+
+// caches returns what this computer keeps of the disks here, apart from one.
+func (s *Shelf) caches(except *Cache) (all []*Cache) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, x := range s.places {
+		if x.use != nil && x.use.d.C != except {
+			all = append(all, x.use.d.C)
+		}
+	}
+	return all
 }
 
 // uses returns the disks that answer, or all if none does.
