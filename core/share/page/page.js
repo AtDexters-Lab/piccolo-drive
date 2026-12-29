@@ -315,7 +315,7 @@
     }
     const folder = n.dir ? n : n.up, moved = folder !== here;
     if (moved) { here = folder; picked = null; }
-    if (n.dir) { closeView(); draw(); if (moved) list.scrollTop = 0; been = true; if (!me && !LOOK && $('over').hidden) askName(); } else { if (moved) draw(); showView(n); }
+    if (n.dir) { closeView(); if (moved) picked = null; draw(); if (moved) list.scrollTop = 0; been = true; if (!me && !LOOK && $('over').hidden) askName(); } else { if (moved) draw(); showView(n); }
     ahead(folder);
   };
   /* What is right inside the folders here is asked for now, so the next click needs no trip to the disk. */
