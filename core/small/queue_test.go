@@ -33,6 +33,7 @@ type play struct {
 	Len    float64 // seconds
 	Sounds []string
 	Slow   float64 // how many seconds it takes to make the small copy
+	After  string  // it goes on only when this file is there
 	Of     string  // tells one film from another
 	Big    int     // how many megabytes the small copy has
 }
@@ -69,6 +70,11 @@ func TestMain(m *testing.M) {
 	for i := range 20 {
 		fmt.Printf("out_time_us=%d\nprogress=continue\n", int(x.Len*float64(i)/20*1e6))
 		time.Sleep(time.Duration(x.Slow / 20 * float64(time.Second)))
+		for end := time.Now().Add(time.Minute); i == 2 && x.After != "" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if _, err := os.Stat(x.After); err == nil {
+				break
+			}
+		}
 	}
 	if x.Of == "broken" {
 		fmt.Fprintln(os.Stderr, "Conversion failed!")
@@ -611,7 +617,8 @@ func TestOthersMove(t *testing.T) { ages(t, testOthersMove) }
 
 func testOthersMove(t *testing.T, b *bench) {
 	s, u := b.sit("Raj", t.TempDir()), b.sit("Asha", t.TempDir())
-	s.save("/first.mov", shot(play{Of: "first", Slow: 1.5}, mb))
+	moved := filepath.Join(t.TempDir(), "moved")
+	s.save("/first.mov", shot(play{Of: "first", After: moved}, mb))
 	until(t, "work on the first", func() bool { return s.q.Status().Part > 0 })
 	s.mkdir("/Day 1")
 	for _, n := range []string{"A", "B", "C", "D"} {
@@ -627,6 +634,9 @@ func testOthersMove(t *testing.T, b *bench) {
 	u.move("/Day 1", "/Day 01")
 	u.move("/Day 01/D.mov", "/D2.mov")
 	if err := u.d.Remove(context.Background(), "/Day 01/C.mov", wire.Background); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(moved, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	until(t, "work on E", func() bool { x := s.q.Status(); return x.Now == "/E.mov" && x.Part > 0 })
