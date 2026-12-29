@@ -438,7 +438,9 @@ all of it first, which is no use for a film of 16 GB.
 - A proxy does not help with a film that the editing program cannot read itself. The free Resolve
   for Windows reads H.264 only with 8 bits.
 - When a film that the owner has put on the disk directly is moved, its proxy does not follow, nor
-  does one that was made before version 0.6. The film gets a new one.
+  does one that was made before version 0.6. The film gets a new one. If another film then has the
+  old name and is as long, or does not say how long it is (MXF, MKV, AVI, some MP4), the old proxy
+  stays beside that until a better one is there.
 - Whether a film in MXF, MTS, AVI or MKV needs a proxy at all is only known once all of it was
   fetched. The same goes for films that nobody can read. Each is fetched once for that.
 - Microsoft Defender reads programs on a disk nearly completely before they start, and also web

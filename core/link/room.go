@@ -54,13 +54,16 @@ func (r *room) shrink(n int64, all bool) (going int64, gone <-chan struct{}) {
 	caches := r.caches()
 	of := make([]int64, len(caches))
 	for _, last := range []bool{false, true} {
+		if last && going >= n {
+			break
+		}
 		for i, c := range caches {
 			if last && !all || i > 0 && going >= n {
 				break
 			}
 			going -= of[i]
 			x, soon := c.shrink(n-going, last)
-			if of[i], going = x, going+x; i == 0 {
+			if of[i], going = x, going+x; soon != nil {
 				gone = soon
 			}
 		}

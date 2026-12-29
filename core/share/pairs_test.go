@@ -39,6 +39,16 @@ func small(of films.ID, upload string) string {
 	return string(slices.Concat(box("ftyp", []byte("qt  ")), box("moov", box("udta", box("\xa9cmt", mark))), box("mdat", []byte("small"))))
 }
 
+// older is one that a version of our app before 0.6 has made of a film with so many bytes.
+// It does not say which film that was.
+func older(size int64, seconds uint32) string {
+	h := binary.BigEndian.AppendUint32(make([]byte, 12), 1)
+	h = binary.BigEndian.AppendUint32(h, seconds)
+	mark := append([]byte("\x00\x40\x00\x00"), films.ID{Size: size, MTime: then}.Mark("")...)
+	parts := slices.Concat(box("mvhd", append(h, make([]byte, 80)...)), box("udta", box("\xa9cmt", mark)))
+	return string(slices.Concat(box("ftyp", []byte("qt  ")), box("moov", parts), box("mdat", []byte("small"))))
+}
+
 const then int64 = 1700000000000
 
 // add puts a film on the disk through the link, and returns what is in its small copy.
@@ -595,6 +605,67 @@ func TestCopyOutdated(t *testing.T) {
 			d.add("/W/Proxy/A.mov", small(films.ID{Size: 2, MTime: then}, ""))
 			d.change("/W/A.mp4", 1, "two")
 		}, "A.mp4 Proxy/A.mov=2", "W/A.mp4"},
+		{"an older app has made the copy, and then the film was replaced", func(d *disk) {
+			d.add("/W/A.mp4", movie(2, 4e6))
+			d.add("/W/Proxy/A.mov", older(4e6, 2))
+			d.earlier("W/Proxy/A.mov", 25*time.Hour)
+			d.replace("/W/A.mp4", movie(4, 7e6))
+		}, "A.mp4", "W/A.mp4"},
+		{"today", func(d *disk) {
+			d.add("/W/A.mp4", movie(2, 4e6))
+			d.add("/W/Proxy/A.mov", older(4e6, 2))
+			d.replace("/W/A.mp4", movie(4, 7e6))
+		}, "A.mp4 Proxy/A.mov=4000000", ""},
+		{"by one that is as long", func(d *disk) {
+			d.add("/W/A.mp4", movie(2, 4e6))
+			d.add("/W/Proxy/A.mov", older(4e6, 2))
+			d.earlier("W/Proxy/A.mov", 25*time.Hour)
+			d.replace("/W/A.mp4", movie(2, 5e6))
+		}, "A.mp4 Proxy/A.mov=4000000", "W/A.mp4"},
+		{"by one that does not say how long it is", func(d *disk) {
+			d.add("/W/A.mp4", movie(2, 4e6))
+			d.add("/W/Proxy/A.mov", older(4e6, 2))
+			d.earlier("W/Proxy/A.mov", 25*time.Hour)
+			d.replace("/W/A.mp4", "333")
+		}, "A.mp4 Proxy/A.mov=4000000", "W/A.mp4"},
+		{"and the copy does not say it either", func(d *disk) {
+			d.add("/W/A.mp4", movie(2, 4e6))
+			d.add("/W/Proxy/A.mov", small(films.ID{Size: 4e6, MTime: then}, ""))
+			d.earlier("W/Proxy/A.mov", 25*time.Hour)
+			d.replace("/W/A.mp4", movie(4, 7e6))
+		}, "A.mp4 Proxy/A.mov=4000000", "W/A.mp4"},
+		{"a program has changed a few bytes of a long film", func(d *disk) {
+			d.add("/W/A.mp4", movie(2, 4e6))
+			d.add("/W/Proxy/A.mov", older(4e6, 2))
+			d.earlier("W/Proxy/A.mov", 25*time.Hour)
+			d.change("/W/A.mp4", 39e5, "and a few more bytes")
+		}, "A.mp4 Proxy/A.mov=4000000", "W/A.mp4"},
+		{"the film of an older copy is in another folder, and the next one has its name", func(d *disk) {
+			d.add("/W/A.mp4", movie(2, 4e6))
+			d.add("/W/Proxy/A.mov", older(4e6, 2))
+			d.earlier("W/Proxy/A.mov", 25*time.Hour)
+			d.mkdir("/X")
+			d.move("/W/A.mp4", "/X/A.mp4")
+			d.add("/W/A.mp4", movie(4, 7e6))
+		}, "A.mp4", "W/A.mp4,X/A.mp4"},
+		{"the owner has put the next card there", func(d *disk) {
+			card := func(text string) {
+				d.write("W/A.mp4", text)
+				at := time.UnixMilli(then)
+				if err := os.Chtimes(filepath.Join(d.dir, "W/A.mp4"), at, at); err != nil {
+					d.t.Fatal(err)
+				}
+			}
+			card(movie(2, 4e6))
+			d.add("/W/Proxy/A.mov", older(4e6, 2))
+			d.earlier("W/Proxy/A.mov", 25*time.Hour)
+			d.settle()
+			if got := d.tree("W"); got != "A.mp4 Proxy/A.mov=4000000" {
+				d.t.Errorf("before that: %s", got)
+			}
+			card(movie(4, 7e6))
+			d.walk()
+		}, "A.mp4", "W/A.mp4"},
 		{"and the film gets another place", func(d *disk) {
 			d.add("/W/A.mp4", "11")
 			d.add("/W/Proxy/A.mov", small(films.ID{Size: 2, MTime: then}, ""))

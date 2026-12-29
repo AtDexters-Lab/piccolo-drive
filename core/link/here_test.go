@@ -777,6 +777,57 @@ func TestStayWhenSentFirst(t *testing.T) {
 	}
 }
 
+// If another disk gives up enough, a film of this one that waits for its small copy stays.
+func TestRoomFromAnother(t *testing.T) {
+	home, s := t.TempDir(), &Shelf{}
+	var ds [2]*Disk
+	for i := range ds {
+		b := newBox(t, 4000, 0)
+		d, err := Connect(b.link, "Mia", "mia-pc", home, Options{Keep: 1 << 40, Run: "one"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { empty(d) })
+		s.Add(fmt.Sprint("Disk ", i)).Set(d)
+		ds[i] = d
+	}
+	one, two := ds[0], ds[1]
+	put := func(d *Disk, ver string) { // as if it had just been sent
+		f, err := os.Create(filepath.Join(home, ver))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.C.Adopt(ver, f, 1, true)
+	}
+	put(one, "film")
+	one.C.stay("/film.mov", "film")
+	for i := range 4 {
+		const others = 400
+		n := int64(others)
+		if i%2 == 0 {
+			put(one, fmt.Sprint("sent-", i))
+			n++
+		}
+		for k := range others {
+			put(two, fmt.Sprintf("other-%d-%d", i, k))
+		}
+		going, gone := one.room.shrink(n, true)
+		if going != n {
+			t.Errorf("%d files go, want %d", going, n)
+		}
+		select {
+		case <-gone:
+		case <-time.After(10 * time.Second):
+			t.Error("nobody hears that they have gone")
+		}
+		emptied(t, one)
+		emptied(t, two)
+		if _, err := one.C.whole("film"); err != nil {
+			t.Fatalf("the film had to go, too: %v", err)
+		}
+	}
+}
+
 // emptied waits until everything that our app has thrown away is deleted.
 func emptied(t *testing.T, d *Disk) {
 	t.Helper()
@@ -978,6 +1029,9 @@ func TestRoomForTwo(t *testing.T) {
 	}
 	one, two := ds[0], ds[1]
 	readAll(t, two, "/read.mov")
+	for end := time.Now().Add(20 * time.Second); two.C.Size() < 20*part && time.Now().Before(end); { // it is written down a little later
+		time.Sleep(5 * time.Millisecond)
+	}
 	f, err := os.Create(filepath.Join(home, "spare"))
 	if err == nil {
 		err = f.Truncate(20 * part)
