@@ -157,7 +157,7 @@ adds gets its picture and strip from the browser that adds it.
 
 ## A link for looking
 
-With `-readonly` people can open, play and copy everything, and change nothing. Nobody is asked for
+With `-readonly` people can open, play and copy everything, and change nothing. Nobody needs to give
 a name, and nobody sees who else is there or how full the disk is. Our app shows such a disk in File
 Explorer from version 0.6 on. Do not give the link to people with an older one: that takes what they
 save there, and can never send it.
@@ -167,10 +167,11 @@ save there, and can never send it.
 
 - All visitors together get 20 Mbit/s, and whoever has had least comes next. With `-behind FILE`,
   the `cpu.stat` of another service, they get only 3 while that one is at work.
-- While 8 of them are reading, or that service is at work, somebody new gets a page that says so. A
-  website can ask before it shows the link: `GET /d/KEY/open` answers `{"open":true}`, or `false`
-  with `"why":"full"` or `"busy"`.
-- Whoever is inside is not refused anything because of all this. It only takes longer.
+- While 8 of them are reading, too little is left for the relays (see below), or that service is at
+  work, whoever opens the page gets one that says so. A website can ask before it shows the link:
+  `GET /d/KEY/open` answers `{"open":true}`, or `false` with `"why":"full"` or `"busy"`.
+- Whoever is inside is not refused anything because of all this, unless they load the page again. It
+  only takes longer.
 - Films of more than 200 MB play, but browsers cannot download them.
 - Traffic through our relays costs money. All visitors together can get 5 GB that way at once and
   5 GB a day after that, and one of them 1 GB and 500 MB. Whoever has used that up gets so little
@@ -289,10 +290,11 @@ small files are sent first. "Make proxies of films" in the app's menu switches i
   the box cannot be reached, it waits.
 - The box keeps films and proxies together (`core/share/pairs.go`). When somebody moves a film or
   gives it another name, its proxy follows within seconds. One of ours that shows an older version
-  goes to `.piccolo/older`, but if a program has only changed parts of the film, it stays until
-  there is a newer one. The box looks where something has changed, and once a day everywhere. It
-  never touches the owner's files, nor proxies of others. When somebody deletes a proxy, the film
-  gets no other.
+  goes to `.piccolo/older` for 30 days, or less if the disk gets full, but if a program has only
+  changed parts of the film, it stays until there is a newer one. The box looks where something has
+  changed, and once a day everywhere. It never touches the owner's files, nor proxies of others. When
+  somebody deletes a proxy through a link, the film gets no other. If the owner deletes one on the
+  disk itself, it is made again.
 - Films that came without one, from phones, from browsers or from the owner, get theirs from any
   Windows computer in the same network as the disk (`core/share/lend.go`, `core/small/lent.go`).
   When that has nothing left to do for its own films, it fetches another one, the newest first,

@@ -259,7 +259,13 @@ func (s *Server) inner() *http.ServeMux {
 	on("GET /look/{look}/{part}", s.getLook)
 	on("GET /card.jpg", s.getCard)
 	on("GET /page", s.getPage)
-	on("GET /open", s.getOpen)
+	m.HandleFunc("GET /open", func(w http.ResponseWriter, r *http.Request) {
+		if s.Public == nil {
+			sorry(w, r)
+			return
+		}
+		s.answer(w, r, s.getOpen)
+	})
 	on("GET /sw.js", s.getWorker)
 	on("PUT /v1/direct/{id}", s.putDirect)
 	return m

@@ -528,14 +528,8 @@ func (a *app) refused(why winfs.Why, p string) {
 	if looks {
 		p = "/" + disk // it is the same for all that is on it
 	}
-	lately := func(x string) bool { return time.Since(a.last[x]) < 8*time.Second }
-	if len(a.disks) == 0 || lately(p) {
+	if len(a.disks) == 0 || time.Since(a.last[p]) < 8*time.Second {
 		return
-	}
-	for x := range a.last {
-		if path.Dir(x) == p && lately(x) {
-			return // it is about something in this folder
-		}
 	}
 	if len(a.last) > 200 {
 		clear(a.last)

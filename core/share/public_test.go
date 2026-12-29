@@ -94,8 +94,9 @@ func TestReadOnly(t *testing.T) {
 	if resp, b := d.open("GET", "/d/key/f/Footage/hers.mov?save=1&v="+ver, nil); resp.StatusCode != 200 || b != "a film of hers" {
 		t.Errorf("%d %s", resp.StatusCode, b)
 	}
-	if _, b := d.open("GET", "/d/key/open", nil); b != `{"open":true}` {
-		t.Errorf("%s", b)
+	want, _ := d.open("GET", "/d/key/nothing", nil)
+	if resp, b := d.open("GET", "/d/key/open", nil); resp.StatusCode != want.StatusCode || resp.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("nobody has made it public, and a website hears %d %.80s", resp.StatusCode, b)
 	}
 }
 

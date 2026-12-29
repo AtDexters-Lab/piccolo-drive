@@ -391,7 +391,7 @@
         if (b[0] === 255 && b[1] === 254) t = new TextDecoder('utf-16le').decode(b); else try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
         if (shown !== n) return; p.textContent = t.replace(/\r\n?/g, '\n'); waiting(false); stage.replaceChildren(p);
       } catch { if (shown === n) cannot(n, 'This file does not open here', 'Download it to read it.'); }
-    } else if (n.kind === 'project') { const its = PROGRAMS[ext(n)] || 'its own program'; cannot(n, l.format || 'A project file', `It opens in ${its}. ${WINDOWS ? 'With the disk in File Explorer you can work on it right from there.' : 'On a Windows computer you can work on it right from this disk.'}`); }
+    } else if (n.kind === 'project') { const its = PROGRAMS[ext(n)] || 'its own program'; cannot(n, l.format || 'A project file', `It opens in ${its}. ${WINDOWS ? 'With the disk in File Explorer' : 'On a Windows computer'} you can ${LOOK ? 'open' : 'work on'} it right from ${WINDOWS ? 'there' : 'this disk'}.`); }
     else cannot(n, l.format || 'This opens on your computer', 'Browsers cannot show this kind of file. ' + instead(n));
   };
   const poster = n => has(n, 'p') ? small(n, 'p.jpg') : thumb(n);
