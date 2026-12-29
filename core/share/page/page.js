@@ -417,11 +417,12 @@
     media.src = from[0]; media.play().catch(e => { if (e.name === 'NotAllowedError' && shown === n) { waiting(false); $('bigplay').hidden = false; } playing(); });
   };
   $('bigplay').onclick = () => { $('bigplay').hidden = true; toggle(); };
-  const vfacts = () => { if (!shown) return; const f = $('vfacts'), l = shown.look; if (shown.arriving) f.replaceChildren(el('span', 'arriving', shown.by === me ? 'You are still adding this.' : `${shown.by || 'Somebody'} is still adding this. What is here already plays.`)); else f.textContent = [has(shown, 'v') || has(shown, 'a') ? `${l.note || 'Small copy'}. Original: ${facts(shown)}` : facts(shown), l.credit].filter(Boolean).join(', '); };
+  const vfacts = () => { if (!shown) return; const f = $('vfacts'), l = shown.look; $('vcredit').textContent = (l.credit || '').replace(/^./, c => c.toUpperCase()); if (shown.arriving) f.replaceChildren(el('span', 'arriving', shown.by === me ? 'You are still adding this.' : `${shown.by || 'Somebody'} is still adding this. What is here already plays.`)); else f.textContent = has(shown, 'v') || has(shown, 'a') ? `${l.note || 'Small copy'}. Original: ${facts(shown)}` : facts(shown); };
   const stopMedia = () => { waiting(false); if (media) { const m = media; media = null; for (const k of ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata', 'waiting', 'stalled', 'playing', 'canplay', 'seeking', 'seeked', 'error']) m['on' + k] = null; m.pause(); m.removeAttribute('src'); m.load(); } drag = null; cancelAnimationFrame(raf); light('play', false); };
   const closeView = () => { if (view.hidden) return; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); stopMedia(); const was = shown; shown = null; view.hidden = true; stage.replaceChildren(); $('shell').inert = false; pick(was.gone ? null : was); list.focus({ preventScroll: true }); };
   const swap = n => location.replace(location.pathname + '#' + encode(n.path));
-  const leave = () => { if (pushed && !shown?.gone) { pushed = false; history.back(); } else swap(here); };
+  // Behind the film that somebody new sees first is all of the project, and not only the folder with that film.
+  const leave = () => { if (pushed && !shown?.gone) { pushed = false; history.back(); } else swap(!been && shown?.path === DISK.first ? start : here); };
   const step = d => { const f = view.files, k = f[f.indexOf(shown) + d]; if (k) swap(k); };
   $('vopen').textContent = `Open ${DISK.disk}`; $('vback').onclick = $('vopen').onclick = leave; $('vprev').onclick = () => step(-1); $('vnext').onclick = () => step(1); $('pp').onclick = toggle;
   $('vfinder').onclick = useBox; $('vget').onclick = () => {
