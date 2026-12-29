@@ -470,9 +470,12 @@ func TestItsOwnFile(t *testing.T) {
 			i, err := mia.Stat(ctx, "/e.tmp")
 			return err == nil && i.Arriving
 		})
+		var began atomic.Bool
+		hears := func(_, p string) bool { began.Store(began.Load() || p == "/v1/move"); return false }
+		b.lose.Store(&hears)
 		renamed := make(chan error, 1)
 		go func() { renamed <- raj.Rename(ctx, "/e.tmp", "/e.aep", true, wire.Waiting) }()
-		time.Sleep(100 * time.Millisecond)
+		until(t, "the box hears of it", began.Load) // and its answer takes a moment
 		x := starts(t, raj, "/e.aep")
 		x.reads(hers)
 		if err := <-renamed; err != nil {
