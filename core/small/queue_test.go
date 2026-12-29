@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,6 +41,7 @@ type play struct {
 func TestMain(m *testing.M) {
 	if os.Getenv("ACT_AS_FFMPEG") == "" {
 		quiet, again, gone = 60*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
+		share.Pace.Quiet, share.Pace.Empty = 25*time.Millisecond, 100*time.Millisecond
 		os.Exit(m.Run())
 	}
 	b, _ := io.ReadAll(os.Stdin)
@@ -57,6 +60,10 @@ func TestMain(m *testing.M) {
 			fmt.Fprintf(os.Stderr, "  Stream #0:%d[0x2](und): Audio: %s (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 69 kb/s (default)\n", i+1, s)
 		}
 		os.Exit(1)
+	}
+	if f, err := os.OpenFile(os.Getenv("ACT_AS_FFMPEG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		fmt.Fprintf(f, "%s ", x.Of)
+		f.Close()
 	}
 	arg := func(name string) string { return os.Args[slices.Index(os.Args, name)+1] }
 	for i := range 20 {
@@ -84,22 +91,61 @@ type bench struct {
 	dir  string
 	line *slowline.Line
 	link string
+
+	mu      sync.Mutex
+	deletes []string // what our app has asked the box to delete
 }
 
-func newBench(t *testing.T) *bench {
-	t.Setenv("ACT_AS_FFMPEG", "1")
+func newBench(t *testing.T) *bench { return benchWith(t, true, true) }
+
+// benchWith is for a box that keeps films and their small copies together, or for one that
+// does not, and says so to our app, or does not.
+func benchWith(t *testing.T, does, says bool) *bench {
 	b := &bench{t: t, dir: t.TempDir()}
+	t.Setenv("ACT_AS_FFMPEG", b.dir+".made")
+	if was := share.Pace; !does {
+		share.Pace.Quiet, share.Pace.Most, share.Pace.First = time.Hour, time.Hour, time.Hour
+		t.Cleanup(func() { share.Pace = was })
+	}
 	s, err := share.Open(b.dir, "Test disk", "key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	web := httptest.NewServer(s.Handler())
+	h := s.Handler()
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/remove" {
+			b.mu.Lock()
+			b.deletes = append(b.deletes, r.URL.RawQuery)
+			b.mu.Unlock()
+		}
+		if says || r.URL.Path != "/v1/hello" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		a := httptest.NewRecorder()
+		h.ServeHTTP(a, r)
+		w.Write(bytes.Replace(a.Body.Bytes(), []byte(`"pairs":true`), []byte(`"other":true`), 1))
+	}))
 	if b.line, err = slowline.New("127.0.0.1:0", web.Listener.Addr().String(), 4000, 4000, time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	b.link = "http://" + b.line.Addr() + "/d/key"
 	t.Cleanup(func() { b.line.Close(); web.CloseClientConnections(); web.Close(); s.Close() })
 	return b
+}
+
+// ages is for what has to come out the same whether the box or our app is an older one, that
+// does not know of the other.
+func ages(t *testing.T, f func(t *testing.T, b *bench)) {
+	t.Run("both new", func(t *testing.T) { f(t, newBench(t)) })
+	t.Run("old box", func(t *testing.T) { f(t, benchWith(t, false, false)) })
+	t.Run("old app", func(t *testing.T) { f(t, benchWith(t, true, false)) })
+}
+
+// made says of which films small copies have been made, whatever has become of them.
+func (b *bench) made() string {
+	all, _ := os.ReadFile(b.dir + ".made")
+	return strings.TrimSpace(string(all))
 }
 
 // seat is one computer at the disk, with its queue.
@@ -353,10 +399,57 @@ func TestNewVersion(t *testing.T) {
 	if n := b.names("Proxy"); len(n) != 1 {
 		t.Errorf("small copies: %q", n)
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, x := range b.deletes {
+		if !strings.Contains(x, "newer=1") {
+			t.Errorf("the box must think that somebody does not want this one: %s", x)
+		}
+	}
 }
 
-func TestMoved(t *testing.T) {
+// A program writes something about a film into it, as Premiere does. Then not all of it as it
+// is now is on this computer, so no new small copy can be made of it here. But it has the one
+// from before, and nobody has to hear about that.
+func TestFewBytes(t *testing.T) {
 	b := newBench(t)
+	s, u := b.sit("Raj", t.TempDir()), b.sit("Asha", t.TempDir())
+	s.save("/A.mov", shot(play{Of: "A"}, mb))
+	s.save("/None.mov", shot(play{Kind: "vp9"}, mb))
+	s.rest(1, "/None.mov")
+	b.want("Proxy/A.mov", "small A")
+	for i, who := range []*seat{s, s, u} {
+		at := int64(mb + 8*i)
+		until(t, "the film as it is now", func() bool {
+			e, err := who.d.Stat(context.Background(), "/A.mov")
+			return err == nil && e.Size == at && !e.Arriving && who.d.O.Sending().Files == 0
+		})
+		if i == 1 {
+			who.d.C.Shrink(1 << 40)
+		}
+		h, err := who.d.Open(context.Background(), "/A.mov", true, wire.Background)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.WriteAt(context.Background(), []byte("a number"), at); err != nil {
+			t.Fatal(err)
+		}
+		h.Close()
+		time.Sleep(600 * time.Millisecond)
+		if of := b.of("Proxy/A.mov"); of != "small A" {
+			t.Errorf("%d: the small copy shows %q", i, of)
+		}
+	}
+	s.rest(0, "/None.mov") // the film with a small copy does not count any more, because it needs another one
+	u.rest(0)
+	if got := b.made(); got != "A" {
+		t.Errorf("small copies were made of %q", got)
+	}
+}
+
+func TestMoved(t *testing.T) { ages(t, testMoved) }
+
+func testMoved(t *testing.T, b *bench) {
 	s := b.sit("Raj", t.TempDir())
 	s.mkdir("/In")
 	s.mkdir("/Out")
@@ -379,10 +472,55 @@ func TestMoved(t *testing.T) {
 	}
 }
 
+// The box brings the small copy of a film along, so none is made anew, and it does not
+// matter whether the film is still on this computer.
+func TestMovedWithCopy(t *testing.T) {
+	b := newBench(t)
+	home := t.TempDir()
+	s := b.sit("Raj", home)
+	s.mkdir("/Set")
+	for _, n := range []string{"A", "B", "C"} {
+		s.save("/"+n+".mov", shot(play{Of: n}, mb))
+	}
+	s.rest(3)
+	quiet := func(ready int) {
+		t.Helper()
+		for range 60 {
+			if x := s.q.Status(); x.All != ready || x.Ready != ready || len(x.Not) > 0 {
+				t.Fatalf("the app says %+v, and %d small copies are ready", x, ready)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	s.move("/A.mov", "/Set/A2.mov")
+	b.want("Set/Proxy/A2.mov", "small A")
+	quiet(3)
+	until(t, "all sent", func() bool { return s.d.O.Sending().Files == 0 })
+	s.d.C.Shrink(1 << 40)
+	s.move("/B.mov", "/Set/B2.mov")
+	b.want("Set/Proxy/B2.mov", "small B")
+	quiet(3)
+	s.save("/D.mov", shot(play{Of: "D"}, mb))
+	s.rest(1) // those that were ready before are not counted any more
+	until(t, "all sent", func() bool { return s.d.O.Sending().Files == 0 })
+	s.end()
+	s = b.sit("Raj", home)
+	s.move("/D.mov", "/Set/D2.mov") // all of it is still here
+	b.want("Set/Proxy/D2.mov", "small D")
+	quiet(0)
+	if got := b.made(); got != "A B C D" {
+		t.Errorf("small copies were made of %q", got)
+	}
+	if x, y := b.names("Proxy"), b.names("Set/Proxy"); len(x) != 1 || len(y) != 3 {
+		t.Errorf("there are %q and %q", x, y)
+	}
+}
+
 // The folder of a film gets another name around the time when it is the turn of
 // that film, and the queue hears of that a little later.
-func TestMovedAnyMoment(t *testing.T) {
-	b := newBench(t)
+func TestMovedAnyMoment(t *testing.T) { ages(t, testMovedAnyMoment) }
+
+func testMovedAnyMoment(t *testing.T, b *bench) {
 	s := b.sit("Raj", t.TempDir())
 	s.d.O.Follow(func(from, to string) {
 		if from != "" {
@@ -416,8 +554,9 @@ func TestMovedAtOnce(t *testing.T) {
 
 // The film gets another place while its small copy is put there. That takes a
 // moment, because the disk has to have all of it.
-func TestMovedAtTheEnd(t *testing.T) {
-	b := newBench(t)
+func TestMovedAtTheEnd(t *testing.T) { ages(t, testMovedAtTheEnd) }
+
+func testMovedAtTheEnd(t *testing.T, b *bench) {
 	s := b.sit("Raj", t.TempDir())
 	s.mkdir("/In")
 	s.mkdir("/Out")
@@ -432,8 +571,9 @@ func TestMovedAtTheEnd(t *testing.T) {
 
 // Raj saves films, and Asha gives their folder another name, and moves one of them,
 // while they wait for their small copies.
-func TestOthersMove(t *testing.T) {
-	b := newBench(t)
+func TestOthersMove(t *testing.T) { ages(t, testOthersMove) }
+
+func testOthersMove(t *testing.T, b *bench) {
 	s, u := b.sit("Raj", t.TempDir()), b.sit("Asha", t.TempDir())
 	s.save("/first.mov", shot(play{Of: "first", Slow: 1.5}, mb))
 	until(t, "work on the first", func() bool { return s.q.Status().Part > 0 })

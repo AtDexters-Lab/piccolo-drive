@@ -1812,9 +1812,9 @@ func (o *Outbox) folders(ctx context.Context, dir string) {
 	if dir == "/" {
 		return
 	}
-	if _, err := o.r.Mkdir(ctx, dir); Is(err, wire.NotFound) {
+	if err := o.r.Back(ctx, dir); Is(err, wire.NotFound) {
 		o.folders(ctx, path.Dir(dir))
-		o.r.Mkdir(ctx, dir)
+		o.r.Back(ctx, dir)
 	}
 }
 

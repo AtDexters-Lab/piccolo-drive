@@ -1080,6 +1080,9 @@ func (as *arrivals) land(who person, a *arrival, size, mtime, sum, keep int64, f
 		return l, err
 	}
 	x := &note{By: a.by, At: time.Now().UnixMilli(), Ver: a.ver(), Size: fi.Size(), MT: fi.ModTime().UnixNano()}
+	if keep > 0 && sum < size {
+		x.Was = s.wasBefore(a.place(), from)
+	}
 	for again := true; again; {
 		var c change
 		if err := s.inTurn(func() (err error) {

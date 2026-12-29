@@ -224,6 +224,15 @@ func (d *Disk) hold(ctx context.Context, p string, class int) (*Draft, error) {
 // Remove deletes a file. A person means the one in the list. A program means
 // the one it has read: many delete a file in order to put their own there.
 func (d *Disk) Remove(ctx context.Context, p string, class int) error {
+	return d.remove(ctx, p, class, func(p, ver string) error { return d.R.Remove(ctx, p, ver, false, class == wire.Waiting) })
+}
+
+// MakeWay deletes a file because our app has a newer one for its place, see Save.
+func (d *Disk) MakeWay(ctx context.Context, p string) error {
+	return d.remove(ctx, p, wire.Background, func(p, ver string) error { return d.R.MakeWay(ctx, p, ver) })
+}
+
+func (d *Disk) remove(ctx context.Context, p string, class int, there func(p, ver string) error) error {
 	x, err := d.hold(ctx, p, class)
 	if err != nil {
 		return err
@@ -235,7 +244,7 @@ func (d *Disk) Remove(ctx context.Context, p string, class int) error {
 		if seen != "" {
 			// The older version on the box goes too, unless somebody else has
 			// put a newer one there.
-			err = d.R.Remove(ctx, real, seen, false, class == wire.Waiting)
+			err = there(real, seen)
 			if err != nil && !Is(err, wire.NotFound) && !Is(err, wire.Changed) {
 				return err
 			}
@@ -265,7 +274,7 @@ func (d *Disk) Remove(ctx context.Context, p string, class int) error {
 	if class == wire.Waiting {
 		seen, _ = d.O.lastSeen(real, e)
 	}
-	err = d.R.Remove(ctx, real, seen, false, class == wire.Waiting)
+	err = there(real, seen)
 	if err != nil && !Is(err, wire.NotFound) && !Is(err, wire.Changed) {
 		return err
 	}

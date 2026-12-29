@@ -48,16 +48,16 @@ func (s *slow) ReadAt(p []byte, off int64) (int, error) { s.n++; return s.Reader
 // The box looks into files that anybody can have put there, while others wait.
 func TestManyParts(t *testing.T) {
 	f := &slow{Reader: bytes.NewReader(bytes.Repeat(box("free", nil), 1_000_000))}
-	if _, ours := Shown(f, f.Size()); ours || f.n > mostParts {
+	if _, _, ours := Shown(f, f.Size()); ours || f.n > mostParts {
 		t.Errorf("%v after %d looks", ours, f.n)
 	}
 }
 
 func TestShown(t *testing.T) {
-	for _, a := range []ID{{5, 1_760_000_000_123}, {1 << 50, -7}, {0, 0}} {
-		f := slices.Concat(box("ftyp", nil), box("moov", slices.Concat(box("mvhd", nil), box("udta", box("\xa9cmt", []byte("\x00\x40\x00\x00"+a.Mark()))))))
-		if b, ours := Shown(bytes.NewReader(f), int64(len(f))); !ours || b != a {
-			t.Errorf("%v: %v, %v", a, b, ours)
+	for a, up := range map[ID]string{{5, 1_760_000_000_123}: "", {1 << 50, -7}: "abcdefghij0123456789", {0, 0}: "x"} {
+		f := slices.Concat(box("ftyp", nil), box("moov", slices.Concat(box("mvhd", nil), box("udta", box("\xa9cmt", []byte("\x00\x40\x00\x00"+a.Mark(up)))))))
+		if b, by, ours := Shown(bytes.NewReader(f), int64(len(f))); !ours || b != a || by != up {
+			t.Errorf("%v from %q: %v, %q, %v", a, up, b, by, ours)
 		}
 		if b, ok := Parse(a.String()); !ok || b != a {
 			t.Errorf("%v: %v, %v", a, b, ok)
@@ -69,8 +69,8 @@ func TestShown(t *testing.T) {
 		}
 	}
 	f := box("moov", box("udta", box("\xa9cmt", []byte("made by hand"))))
-	if a, ours := Shown(bytes.NewReader(f), int64(len(f))); ours || a != (ID{}) {
-		t.Errorf("%v, %v", a, ours)
+	if a, up, ours := Shown(bytes.NewReader(f), int64(len(f))); ours || a != (ID{}) || up != "" {
+		t.Errorf("%v, %q, %v", a, up, ours)
 	}
 }
 

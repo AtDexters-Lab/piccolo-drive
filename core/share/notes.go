@@ -60,7 +60,12 @@ type note struct {
 	Ver  string `json:"ver,omitempty"`
 	Size int64  `json:"size,omitempty"`
 	MT   int64  `json:"mt,omitempty"` // as the disk stored it, in nanoseconds
+	// Was names the uploads that this file was before, if programs have only changed
+	// parts of it since: the first one, and then the newest.
+	Was []string `json:"was,omitempty"`
 }
+
+const mostWas = 16
 
 // fits reports whether a file or folder is the one a note is about. If the
 // owner has replaced or changed it since, it is not.
@@ -469,6 +474,21 @@ func (n *notes) about(rel string) (note, bool) {
 	defer n.mu.Unlock()
 	x, ok := n.m[rel]
 	return x, ok
+}
+
+// began reports whether there is a file that is this upload, or was it at first.
+func (n *notes) began(id string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.at[id] != "" {
+		return true
+	}
+	for _, x := range n.m {
+		if len(x.Was) > 0 && x.Was[0] == id {
+			return true
+		}
+	}
+	return false
 }
 
 // find returns where an upload is now that is complete, or "".

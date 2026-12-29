@@ -271,6 +271,12 @@ func (r *Remote) Mkdir(ctx context.Context, p string) (e wire.Entry, err error) 
 	return
 }
 
+// Back makes a folder again that somebody has removed or renamed while a file was on its
+// way there. The box may remove it when that file finds its place elsewhere.
+func (r *Remote) Back(ctx context.Context, p string) error {
+	return r.change(ctx, "/v1/mkdir", url.Values{"p": {p}, "back": {"1"}}, nil)
+}
+
 // Remove deletes the versions of a file that are named in ver, or an empty
 // folder. quiet is explained at Moving.
 func (r *Remote) Remove(ctx context.Context, p, ver string, dir, quiet bool) error {
@@ -278,6 +284,12 @@ func (r *Remote) Remove(ctx context.Context, p, ver string, dir, quiet bool) err
 	set(q, "dir", dir)
 	set(q, "quiet", quiet)
 	return r.change(ctx, "/v1/remove", q, nil)
+}
+
+// MakeWay deletes a file because our app has a newer one for its place. It is not that
+// somebody does not want it any more.
+func (r *Remote) MakeWay(ctx context.Context, p, ver string) error {
+	return r.change(ctx, "/v1/remove", url.Values{"p": {p}, "v": {ver}, "newer": {"1"}}, nil)
 }
 
 func set(q url.Values, key string, v bool) {

@@ -42,6 +42,9 @@ type Hello struct {
 	// Lookup are servers that tell a visitor where the internet sees it. With
 	// them it finds a straight way to the box, past the relay.
 	Lookup []string `json:"lookup,omitempty"`
+	// Pairs says that the box keeps films and their small copies together, see
+	// package films. Older ones do not, and then our app does what it can.
+	Pairs bool `json:"pairs,omitempty"`
 }
 
 // Entry is one file or folder.

@@ -73,10 +73,11 @@ type Server struct {
 	safe     rounds
 	looks    looks
 	crowd    crowd
+	pairs    pairs
 
 	ctx     context.Context // ends when Close is called
 	stop    context.CancelFunc
-	running atomic.Int32 // requests
+	running atomic.Int32 // requests, and what looks after small copies
 
 	// turn is held by whoever changes something, from looking at what is there
 	// until it is done. shape is held in addition while the disk and our notes
@@ -157,8 +158,11 @@ func Open(dir, name, token string) (_ *Server, err error) {
 		return nil, err
 	}
 	s.sweepLooks()
+	s.openPairs()
 	go s.purgeNow()
 	go s.watching()
+	s.running.Add(1)
+	go s.pairing()
 	return s, nil
 }
 
@@ -183,6 +187,7 @@ func (s *Server) Close() error {
 	s.turn.Lock()
 	defer s.turn.Unlock()
 	s.arrivals.close()
+	s.saveNone()
 	err := s.notes.close()
 	s.shut()
 	return err
@@ -353,7 +358,7 @@ func reply(w http.ResponseWriter, code int, h http.Header, b []byte) {
 
 func (s *Server) hello(who person, w http.ResponseWriter, r *http.Request) error {
 	size, free := space(s.dir)
-	send(w, r, 200, wire.Hello{Disk: s.name, DiskID: s.id, Epoch: s.epoch, Seq: s.feed.now(), Size: size, Free: free, Tight: s.tight, Lookup: s.lookup(r)})
+	send(w, r, 200, wire.Hello{Disk: s.name, DiskID: s.id, Epoch: s.epoch, Seq: s.feed.now(), Size: size, Free: free, Tight: s.tight, Lookup: s.lookup(r), Pairs: true})
 	return nil
 }
 
@@ -443,7 +448,12 @@ func (s *Server) postMkdir(who person, w http.ResponseWriter, r *http.Request) e
 		return err
 	}
 	var e wire.Entry
-	if err := s.changing(func() (err error) { e, err = s.mkdir(who, rel); return err }); err != nil {
+	if err := s.changing(func() (err error) {
+		if e, err = s.mkdir(who, rel); err == nil {
+			s.pairs.made(rel, arg(r, "back") != "")
+		}
+		return err
+	}); err != nil {
 		return err
 	}
 	send(w, r, 200, e)
@@ -461,7 +471,12 @@ func (s *Server) postMove(who person, w http.ResponseWriter, r *http.Request) er
 	}
 	var e wire.Entry
 	if err := s.changing(func() (err error) {
+		then := s.taking(from)
 		e, err = s.move(who, from, to, arg(r, "v"), arg(r, "over"), arg(r, "replace") != "", arg(r, "only") != "", arg(r, "quiet") != "", arg(r, "again") != "")
+		if err == nil {
+			then()
+			s.pairs.moved(from, to)
+		}
 		return err
 	}); err != nil {
 		return err
@@ -492,7 +507,15 @@ func (s *Server) postRemove(who person, w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 	if err := s.changing(func() error {
-		return s.remove(who, rel, arg(r, "v"), arg(r, "dir") != "", arg(r, "quiet") != "")
+		then := func() {}
+		if arg(r, "newer") == "" { // otherwise our app has a newer one for its place
+			then = s.taking(rel)
+		}
+		err := s.remove(who, rel, arg(r, "v"), arg(r, "dir") != "", arg(r, "quiet") != "")
+		if err == nil {
+			then()
+		}
+		return err
 	}); err != nil {
 		return err
 	}

@@ -180,6 +180,7 @@ func (q *Queue) follow(from, to string) {
 		q.mu.Unlock()
 		return
 	}
+	brings := q.d.T.Hello().Pairs // the box moves the small copy of a film along with it
 	known, changed := false, false
 	for _, x := range q.films {
 		rest, moved := below(x.path, cmp.Or(from, to))
@@ -201,12 +202,12 @@ func (q *Queue) follow(from, to string) {
 		x.lost = false
 		if x.path = to + rest; !films.Wanted(x.path) {
 			x.state = drops
-		} else if x.state == ready && rest == "" {
+		} else if x.state == ready && rest == "" && !brings {
 			x.state = waits // its small copy is still where it was
 		}
 		marks = append(marks, x.path) // it may have moved on before the engine heard that it has to stay
 	}
-	if !known && films.Wanted(to) {
+	if !known && films.Wanted(to) && !(brings && films.Wanted(from)) {
 		if !slices.ContainsFunc(q.films, func(x *film) bool { return x.state == waits }) {
 			q.films = slices.DeleteFunc(q.films, func(x *film) bool { return x.state == ready })
 		}
@@ -368,6 +369,13 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 	x.sure = sure || err == nil
 	q.mu.Unlock()
 	if errors.Is(err, link.ErrNotHere) && sure {
+		if at != "" && q.d.T.Hello().Pairs {
+			// Perhaps a program has only changed a few bytes in it. Then it still has
+			// its older one, and the box knows that it needs a newer one.
+			if old, enough, err := q.has(ctx, i); old != nil || enough && err == nil {
+				return at, drops, nil
+			}
+		}
 		return at, cannot, err // there was no room for it
 	} else if final(err) {
 		return at, drops, err
@@ -408,7 +416,7 @@ func (q *Queue) try(ctx context.Context, x *film) (at string, is state, err erro
 	q.news()
 	last, there := 0, time.Now()
 	defer os.Remove(q.made())
-	err = Make(ctx, q.tool, what, f, q.made(), films.Of(i.Entry).Mark(), func(part float64) {
+	err = Make(ctx, q.tool, what, f, q.made(), films.Of(i.Entry).Mark(q.d.Upload(i)), func(part float64) {
 		n := int(part * 100)
 		if n == last {
 			return
@@ -494,7 +502,7 @@ func (q *Queue) put(ctx context.Context, x *film, was link.Info) (at string, err
 		if now, err := q.d.Stat(ctx, p); err != nil || !films.Of(now.Entry).Same(films.Of(*old)) {
 			return is.Path, errChanged
 		}
-		if err := q.d.Remove(ctx, p, wire.Background); err != nil && !link.Is(err, wire.NotFound) {
+		if err := q.d.MakeWay(ctx, p); err != nil && !link.Is(err, wire.NotFound) {
 			return is.Path, err
 		}
 	}
@@ -550,7 +558,7 @@ func (q *Queue) read(ctx context.Context, p string) (shows films.ID, ours bool, 
 		return shows, false, err
 	}
 	r := &reads{ctx: ctx, h: h}
-	shows, ours = films.Shown(r, i.Size)
+	shows, _, ours = films.Shown(r, i.Size)
 	return shows, ours, r.err
 }
 

@@ -1,6 +1,7 @@
 package link
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -81,6 +82,17 @@ func (d *Disk) Here(ctx context.Context, p string) (*os.File, Info, error) {
 		return f, i, nil
 	}
 	return nil, Info{}, ErrNotHere
+}
+
+// Upload names the upload that has brought what Here or Where has found, or that is
+// going to. It is empty if the owner of the disk has put it there.
+func (d *Disk) Upload(i Info) string {
+	if x := d.O.At(i.Path); x != nil && i.Ver == "" {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		return x.id
+	}
+	return wire.UploadOf(cmp.Or(i.Ver, d.C.staying(i.Path))) // it can have arrived meanwhile
 }
 
 // whole returns the name of the file on this computer that has all of the draft.
