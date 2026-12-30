@@ -220,10 +220,9 @@ img,video{display:block}
 .vgo>#vopen{grid-column:2;margin:14px 0 10px}
 .vgo>.about{align-self:center;margin-top:4px}
 /* .about: what this was shared with, small and in the corner, like a maker's mark. In a film it stays beside the button that opens the disk. */
-.about{align-self:end;justify-self:end;padding:12px;color:var(--soft);font-size:13px;line-height:20px;text-align:center;text-wrap:balance}
-.about a{display:inline-block;margin:-12px 0;padding:12px 4px;color:var(--ink);font-weight:500;white-space:nowrap;text-decoration:none}
+.about{align-self:end;justify-self:end;padding:12px 16px;color:var(--soft);font-size:13px;line-height:20px;text-align:center;text-wrap:balance}
+.about a{display:inline-block;margin:-12px -4px;padding:12px 4px;color:var(--ink);font-weight:500;white-space:nowrap;text-decoration:none}
 .about a:hover{text-decoration:underline;text-underline-offset:3px}
-.about svg{display:inline-block;width:9px;height:13px;margin-right:5px;vertical-align:-1.5px;stroke:none}
 #vopen[hidden]+.about{display:none}
 .bigplay{position:absolute;top:50%;left:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:50%;display:grid;place-items:center;background:rgb(13 17 19/.72);box-shadow:0 0 0 1px rgb(255 255 255/.25)}
 .bigplay svg{width:38px;height:38px}
