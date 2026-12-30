@@ -26,7 +26,7 @@
     const c = more.stop || new AbortController(), t = setTimeout(() => c.abort(), more.wait || 15000), path = `v1/${what}?${new URLSearchParams(args)}`, q = { method, headers: { ...who(), ...more.headers }, signal: c.signal };
     try {
       let r = null;
-      if (line.on) try { r = await line.go(path, { ...q, body: await more.body?.arrayBuffer() }); } catch (e) { if (c.signal.aborted) throw e; }
+      if (loader.on) try { r = await loader.go(path, { ...q, body: await more.body?.arrayBuffer() }); } catch (e) { if (c.signal.aborted) throw e; }
       r ||= await fetch(BASE + path, { ...q, body: more.body, cache: 'no-store' }); const b = await r.json();
       if (!r.ok) throw Object.assign(new Error(b.text), { code: b.code || 'broken', status: r.status });
       return b;
@@ -89,11 +89,11 @@
     const lost = got.find(g => g.status === 'rejected' && !g.reason.code); if (lost) throw lost.reason;
   };
   DISK.dirs?.forEach(learn);
-  const line = DirectLine(BASE, DISK.lookup, who, () => say()), pieces = Pieces(line);
   /* Inside another app, such as Instagram, an iPhone has a browser that can do less than Safari: it has no worker.
      A film that cannot come directly there does not come through our relay instead, because that costs money and
      Safari is one step away. Only Safari itself calls itself both Version and Safari. */
   const AGENT = navigator.userAgent, INSIDE = (/iP(hone|ad|od)/.test(AGENT) || /Mac/.test(AGENT) && navigator.maxTouchPoints > 1) && !/Version\/.*Safari\//.test(AGENT);
+  const loader = Loader(BASE, DISK.lookup, who, () => say(), INSIDE);
   const HOW = 'Tap ⋯ in the corner of this window and open the page in your browser. Or copy the link and paste it in Safari.';
   /* We cannot try all of these browsers. So the box of a link for everybody notes how it went, and nothing about who it was. */
   const report = how => WHOLE < Infinity && ask('GET', 'told', { how, inside: INSIDE ? 1 : 0 }).catch(() => {});
@@ -121,18 +121,22 @@
   const thumb = n => n.look.thumb || (has(n, 't') ? small(n, 't.jpg') : n.kind === 'picture' && PLAYS.picture.test(ext(n)) && n.size < 1.5e6 && !n.arriving ? whole(n) : '');
   const cover = n => { let best = null; const see = (k, deep) => { for (const x of k.items || []) x.dir ? deep && see(x, deep - 1) : thumb(x) && x.kind !== 'pages' && x.size > (best?.size || 0) && (best = x); }; see(n, 2); return best; };
   const strips = new Map();
-  const stripOf = n => { if (!n.look.strip) return null; const url = n.look.stripUrl || small(n, 's.jpg'); if (!strips.has(url)) { const im = new Image(), s = { url, ready: false }; im.onload = () => s.ready = true; im.onerror = () => strips.delete(url); im.src = url; strips.set(url, s); } return strips.get(url); };
+  const stripOf = n => {
+    if (!n.look.strip) return null; const src = n.look.stripUrl || small(n, 's.jpg'), had = strips.get(src); if (had) return had;
+    const s = { url: '', ready: false }, im = new Image(), no = () => strips.delete(src); let late = false; strips.set(src, s); im.onload = () => { s.ready = true; }; im.onerror = no;
+    loader.near(src, url => { im.src = s.url = url; if (late && shown && strips.get(small(shown, 's.jpg')) === s) cells(); }, no, true); late = true; return s;
+  };
   const frameAt = (e, n, i) => { const { cols, rows } = n.look.strip; e.style.backgroundSize = `${cols * 100}% ${rows * 100}%`; e.style.backgroundPosition = `${cols > 1 ? i % cols / (cols - 1) * 100 : 0}% ${rows > 1 ? Math.floor(i / cols) / (rows - 1) * 100 : 0}%`; };
   const ring = part => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ring'); for (let i = 0; i < 2; i++) { const c = document.createElementNS(NS, 'circle'); for (const [k, v] of Object.entries({ cx: 12, cy: 12, r: 9, pathLength: 100 })) c.setAttribute(k, v); s.append(c); } turn(s, part); return s; };
   const turn = (r, part) => { r.classList.toggle('open', part == null); r.lastChild.style.strokeDasharray = `${part == null ? 25 : Math.max(1, part * 100)} 100`; };
-  const photo = src => { const i = el('img'); i.alt = ''; i.decoding = 'async'; i.draggable = false; i.src = src; return i; };
+  const photo = (src, lazy, no) => { const i = el('img'); i.alt = ''; i.decoding = 'async'; i.draggable = false; loader.picture(i, src, lazy, no); return i; };
   const bars = (n, every) => (n.look.wave || Array(120).fill(.4)).filter((_, i) => i % every === 0).map(h => { const b = el('i'); b.style.height = h * 100 + '%'; return b; });
 
   const pic = n => {
     const p = el('div', 'pic');
     if (n.dir) { const c = cover(n); p.append(el('div', 'fold', el('div', 'back'), c && photo(thumb(c)), el('div', 'front'))); return p; }
     const t = thumb(n), l = n.look;
-    if (t) { const i = photo(t); if (n.kind === 'pages') i.className = 'page'; else i.onerror = () => i.replaceWith(paper(n)); i.loading = 'lazy'; p.append(i); }
+    if (t) { const i = photo(t, true, () => n.kind !== 'pages' && i.replaceWith(paper(n))); if (n.kind === 'pages') i.className = 'page'; p.append(i); }
     else if (n.kind === 'sound' && l.wave) p.append(el('div', 'wave', ...bars(n, 4)));
     else p.append(paper(n));
     if (l.len) p.append(el('span', 'long', clock(l.len)));
@@ -210,7 +214,7 @@
     say(); drawDetails();
   };
   const say = () => {
-    const how = !DISK.lookup ? '' : line.on ? ', direct' : ', through the relay';
+    const how = !DISK.lookup ? '' : loader.on ? ', direct' : ', through the relay';
     document.querySelectorAll('.state').forEach(e => e.textContent = e.closest('.where') ? `${DISK.disk} ${on ? 'is on' + how : 'cannot be reached'}` : on ? 'On' + how : 'Cannot be reached');
     $('used').textContent = total ? `${bytes(total - free)} of ${bytes(total)} used` : ''; $('meter').style.width = total ? Math.max(1.5, (total - free) / total * 100) + '%' : 0;
   };
@@ -252,15 +256,19 @@
     navigator.clipboard.writeText(link(n)).then(done, () => box(false, true, head('Copy this link'), Object.assign(el('input'), { value: link(n), readOnly: true, ariaLabel: 'Link', onfocus: e => e.target.select() }), el('div', 'acts', button('solid', null, 'Done', unbox))));
   };
   const share = n => phone() && navigator.share ? navigator.share({ title: n ? n.name : DISK.disk, url: link(n) }).catch(e => { if (e.name !== 'AbortError') copy(n); }) : copy(n);
-  /* The worker sees a download only if the browser goes there, and in Safari not even then. */
-  const get = (n, copy_) => {
-    if (INSIDE && line.alone) return box(false, true, head('Open in Safari to download'), el('p', '', HOW), el('div', 'acts', button('soft', null, 'Not now', unbox), button('solid', 'link', 'Copy link', () => { unbox(); copy(n); })));
-    const a = el('a'), name = copy_ ? n.name.replace(/\.[^.]*$/, '') + ' small copy.mp4' : n.name; a.href = copy_ ? small(n, 'v.mp4') + '?save=' + encodeURIComponent(name) : whole(n, true);
-    if (line.worker && !/^((?!chrom|android).)*safari/i.test(navigator.userAgent)) { going = true; location.href = a.href; setTimeout(() => going = false, 3000); }
-    else { a.href += '&usual=1'; a.download = name; document.body.append(a); a.click(); a.remove(); }
-    toast(`Downloading ${name}, ${bytes(copy_ ? n.look.small : n.size)}`);
+  const get = async (n, copy_) => {
+    if (INSIDE && DISK.lookup?.length && !loader.worker) return box(false, true, head('Open in Safari to download'), el('p', '', HOW), el('div', 'acts', button('soft', null, 'Not now', unbox), button('solid', 'link', 'Copy link', () => { unbox(); copy(n); })));
+    const name = copy_ ? n.name.replace(/\.[^.]*$/, '') + ' small copy.mp4' : n.name, size = copy_ ? n.look.small : n.size, src = copy_ ? small(n, 'v.mp4') + '?save=' + encodeURIComponent(name) : whole(n, true);
+    const stop = new AbortController(), t = $('toast'); let says = null, ours = false; going = true; setTimeout(() => going = false, 6000); toast(`Downloading ${name}, ${bytes(size)}`);
+    const told = part => { // the page collects it, so it says how far it is, but not over another message or another file
+      const text = `Downloading ${name}, ${Math.floor(part * 100)}% of ${bytes(size)}`; if (!ours) { ours = true; saving++; }
+      if (says?.isConnected && !t.hidden) says.textContent = text;
+      else if ((t.hidden || !says) && (view.hidden || shown === n)) { toast(text, 'Stop', () => stop.abort(), 1e9); says = t.firstChild; }
+    };
+    try { await loader.save(src, name, size, stop.signal, told); if (ours && (says?.isConnected || t.hidden)) toast(`Downloaded ${name}`); }
+    catch { if (!stop.signal.aborted) toast(`Could not download ${name}`, 'Try again', () => get(n, copy_)); } finally { if (ours) saving--; }
   };
-  let going = false; // to a download, so this page stays
+  let going = false, saving = 0; // going to a download, so this page stays; and how many it collects itself
 
   /* ---------- Boxes: the name, and taking the disk to the computer ---------- */
   const box = (big, dismiss, ...kids) => { $('box').className = 'box' + (big ? ' big' : ''); $('box').replaceChildren(...kids); $('over').hidden = false; $('shell').inert = true; $('over').onmousedown = e => { if (e.target === $('over')) e.preventDefault(); }; $('over').onclick = e => { if (dismiss === true && e.target === $('over')) unbox(); }; $('over').onkeydown = e => { if (dismiss && e.key === 'Escape') { e.stopPropagation(); unbox(); } }; ($('box').querySelector('input') || $('box').querySelector('.solid'))?.focus({ preventScroll: true }); };
@@ -349,7 +357,7 @@
   const cells = () => {
     const c = $('cells'); c.replaceChildren(); if (!shown) return;
     if (shown.kind === 'sound') { c.className = 'cells sound'; c.append(...bars(shown, 1)); return; }
-    c.className = 'cells'; const s = stripOf(shown); if (!s) return; const { strip } = shown.look, n = Math.max(4, Math.round(rail.clientWidth / (rail.clientHeight * 16 / 9)));
+    c.className = 'cells'; const s = stripOf(shown); if (!s?.url) return; const { strip } = shown.look, n = Math.max(4, Math.round(rail.clientWidth / (rail.clientHeight * 16 / 9)));
     for (let i = 0; i < n; i++) { const f = el('i'); f.style.backgroundImage = `url("${s.url}")`; frameAt(f, shown, Math.min(strip.n - 1, Math.floor((i + .5) / n * strip.n))); c.append(f); }
   };
   /* A studio often has small copies already, in a folder Proxy beside the originals. */
@@ -373,9 +381,7 @@
     if (n.kind !== 'project') c.firstChild.classList.add('plain');
     $('player').hidden = true; $('bigplay').hidden = true; waiting(false); stage.replaceChildren(c);
   };
-  const safari = (n, why) => { if (why) report(why); stopMedia(); cannot(n, `Open in Safari to ${n.kind === 'picture' ? 'see this' : n.kind === 'sound' ? 'listen' : 'play'}`, HOW, button('solid', 'link', 'Copy link', () => copy(n))); };
-  /* comes says whether a large file can come at all where there is no worker. */
-  const comes = async n => { if (!line.alone) return true; const yes = await line.ready(INSIDE ? 8000 : 2500); if (shown !== n) return false; if (yes || !INSIDE) return true; safari(n, 'line'); return false; };
+  const safari = (n, why) => { if (why) report(why); stopMedia(); cannot(n, `Open in Safari to ${n.kind === 'video' ? 'play' : n.kind === 'sound' ? 'listen' : 'see this'}`, HOW, button('solid', 'link', 'Copy link', () => copy(n))); };
   const showView = async n => {
     $('toast').hidden = true; // it would cover the film
     const again = shown !== n; if (again) stopMedia(); shown = n; view.hidden = false; $('shell').inert = true; $('menu').hidden = true; document.title = n.name;
@@ -385,54 +391,48 @@
     const l = n.look; stage.replaceChildren(); $('player').hidden = true; $('bigplay').hidden = true; waiting(false);
     view.focus({ preventScroll: true });
     if (n.kind === 'video' && poster(n)) { const i = photo(poster(n)); i.className = 'still'; stage.append(i); }
-    if (!line.worker) { waiting(true); await line.soon(2500); if (shown !== n) return; waiting(false); }
     if (n.kind === 'video' || n.kind === 'sound') {
       waiting(true); const from = await sources(n); if (shown !== n) return;
       if (!from.length) return cannot(n, 'There is no small copy of this yet', 'Browsers cannot play this kind of file. ' + instead(n));
-      if (await comes(n) && shown === n) { $('player').hidden = false; play(n, from); }
+      $('player').hidden = false; play(n, from);
     } else if (n.kind === 'picture' && (has(n, 'p') || l.src || PLAYS.picture.test(ext(n)))) {
-      if (INSIDE && line.alone && !l.src && !has(n, 'p') && n.size > 2e6) return safari(n);
-      const i = photo(l.src || (has(n, 'p') ? small(n, 'p.jpg') : whole(n))); waiting(true);
-      i.onload = () => waiting(false); i.onerror = () => shown === n && cannot(n, 'This picture does not open here', instead(n)); stage.append(i);
+      waiting(true); const i = photo(l.src || (has(n, 'p') ? small(n, 'p.jpg') : whole(n)), false, why => shown === n && (INSIDE && /line|big/.test(why) ? safari(n) : cannot(n, 'This picture does not open here', instead(n))));
+      i.onload = () => waiting(false); stage.append(i);
     } else if (n.kind === 'pages' && l.pages && has(n, 'b')) {
-      const p = el('div', 'pages'); for (let k = 1; k <= l.pages; k++) { const im = photo(small(n, `b-${String(k).padStart(2, '0')}.jpg`)); im.loading = 'lazy'; im.alt = `Page ${k}`; if (l.w) im.style.aspectRatio = `${l.w}/${l.h}`; p.append(im); } p.tabIndex = 0; stage.append(p);
+      const p = el('div', 'pages'); for (let k = 1; k <= l.pages; k++) { const im = photo(small(n, `b-${String(k).padStart(2, '0')}.jpg`), true, why => INSIDE && why === 'line' && shown === n && safari(n)); im.alt = `Page ${k}`; if (l.w) im.style.aspectRatio = `${l.w}/${l.h}`; p.append(im); } p.tabIndex = 0; stage.append(p);
     } else if (n.kind === 'text' && n.size < 2e6) {
       const p = el('div', 'paper'); p.tabIndex = 0; waiting(true);
       try {
-        const r = await fetch(whole(n)); if (!r.ok) throw r; const b = new Uint8Array(await r.arrayBuffer()); let t;
+        const b = n.size ? await loader.bytes(whole(n)) : new Uint8Array(); let t;
         if (b[0] === 255 && b[1] === 254) t = new TextDecoder('utf-16le').decode(b); else try { t = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { t = new TextDecoder('windows-1252').decode(b); }
         if (shown !== n) return; p.textContent = t.replace(/\r\n?/g, '\n'); waiting(false); stage.replaceChildren(p);
-      } catch { if (shown === n) cannot(n, 'This file does not open here', 'Download it to read it.'); }
+      } catch (e) { if (shown === n) INSIDE && e.why === 'line' ? safari(n) : cannot(n, 'This file does not open here', 'Download it to read it.'); }
     } else if (n.kind === 'project') { const its = PROGRAMS[ext(n)] || 'its own program'; cannot(n, l.format || 'A project file', `It opens in ${its}. ${WINDOWS ? 'With the disk in File Explorer' : 'On a Windows computer'} you can ${LOOK ? 'open' : 'work on'} it right from ${WINDOWS ? 'there' : 'this disk'}.`); }
     else cannot(n, l.format || 'This opens on your computer', 'Browsers cannot show this kind of file. ' + instead(n));
   };
   const poster = n => has(n, 'p') ? small(n, 'p.jpg') : thumb(n);
   const play = (n, from, usual) => {
-    const film = n.kind === 'video', own = !usual && line.alone && (line.on || INSIDE); let k = 0;
-    media = el(film ? 'video' : 'audio'); media.playsInline = true; media.preload = 'auto'; media.loop = n.look.len < 10; if (film && poster(n)) media.poster = poster(n);
+    const film = n.kind === 'video'; let k = 0;
+    media = el(film ? 'video' : 'audio'); media.playsInline = true; media.preload = 'auto'; media.loop = n.look.len < 10; const m = media, stop = m.own = new AbortController(); if (film && poster(n)) loader.near(poster(n), url => { m.poster = url; });
     media.muted = film && n.look.sound === false; // a film without sound may start by itself on a phone
     media.onplay = media.onpause = media.onended = playing;
     media.ontimeupdate = media.onloadedmetadata = () => { $('tcend').textContent = tc(long()); if (media?.paused) tick(); };
-    media.onwaiting = media.onstalled = () => { if (!media.paused && media.readyState < 3) waiting(true); }; media.oncanplay = () => waiting(false); media.onplaying = () => { waiting(false); stage.querySelector('.still')?.remove(); };
+    media.onwaiting = media.onstalled = () => { if (!media.paused && media.readyState < 3) waiting(true); }; media.oncanplay = () => { waiting(false); if (!$('cells').firstChild) cells(); }; media.onplaying = () => { waiting(false); stage.querySelector('.still')?.remove(); };
     media.onseeking = () => waiting(true); media.onseeked = () => { waiting(false); if (drag) follow(); tick(); };
-    let kept = 0;
-    if (!own) media.onerror = async () => {
-      const m = media, at = m.currentTime || kept; if (!m || shown !== n) return;
-      if (m.error?.code === 4 && !at) { if (++k < from.length) { m.src = from[k]; m.play().catch(() => {}); return; } return cannot(n, 'This film does not play here', 'Browsers know only some kinds of video. ' + instead(n)); }
-      kept = at; waiting(true); await rest(1500); if (media !== m) return; // the line broke: go on from there
-      m.src = from[k]; m.currentTime = kept; m.play().catch(() => {});
-    };
+    media.onerror = () => waiting(true); // the loader goes on from there, or says that it cannot
     media.onclick = () => touch && !media.paused ? $('player').classList.toggle('away') : toggle();
     $('player').classList.remove('away'); $('mute').style.visibility = film && n.look.sound === false ? 'hidden' : '';
     stage.append(media); if (!film) stage.append(el('div', 'bigwave', ...bars(n, 2)));
-    $('tcend').textContent = tc(n.look.len || 0); $('tc').textContent = tc(0); $('playhead').style.left = 0; cells();
-    const m = media, begin = () => m.play().catch(e => { if (e.name === 'NotAllowedError' && shown === n) { waiting(false); $('bigplay').hidden = false; } playing(); });
-    if (!own) { media.src = from[0]; return begin(); }
-    m.own = new AbortController(); waiting(true); // it starts to load only when the page knows what is in the file
-    pieces.play(m, from[0].slice(BASE.length), film, m.own.signal, begin, () => report('plays')).catch(e => {
-      if (media !== m) return; const why = e.why || 'broken'; if (INSIDE) return safari(n, why);
+    $('tcend').textContent = tc(n.look.len || 0); $('tc').textContent = tc(0); $('playhead').style.left = 0; if (film) $('cells').replaceChildren(); else cells(); // first the film, then the pictures of its timeline
+    const begin = () => m.play().catch(e => { if (e.name === 'NotAllowedError' && shown === n) { waiting(false); $('bigplay').hidden = false; } playing(); });
+    waiting(true);
+    const start = () => loader.play(m, from[k], { film, usual, signal: stop.signal, set: begin, told: () => report('plays') }).catch(e => {
+      if (media !== m) return; const why = e.why || 'broken';
+      if (why === 'not') return ++k < from.length ? start() : cannot(n, 'This film does not play here', 'Browsers know only some kinds of video. ' + instead(n));
+      if (INSIDE) return safari(n, why);
       report(why); stopMedia(); m.remove(); play(n, from, true);
     });
+    start();
   };
   $('bigplay').onclick = () => { $('bigplay').hidden = true; toggle(); };
   const vfacts = () => { if (!shown) return; const f = $('vfacts'), l = shown.look; $('vcredit').textContent = (l.credit || '').replace(/^./, c => c.toUpperCase()); if (shown.arriving) f.replaceChildren(el('span', 'arriving', shown.by === me ? 'You are still adding this.' : `${shown.by || 'Somebody'} is still adding this. What is here already plays.`)); else f.textContent = has(shown, 'v') || has(shown, 'a') ? `${l.note || 'Small copy'}. Original: ${facts(shown)}` : facts(shown); };
@@ -454,7 +454,7 @@
   const at = e => { const b = rail.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); };
   let drag = null;
   const follow = () => { if (media && drag && !media.seeking && Math.abs(media.currentTime - drag.at) > .02) media.currentTime = drag.at; };
-  const peek = x => { const p = $('peek'); if (!shown?.look.strip) return; const s = stripOf(shown), n = shown.look.strip.n; p.hidden = false; p.style.backgroundImage = `url("${s.url}")`; frameAt(p, shown, Math.min(n - 1, Math.floor(x * n))); const w = rail.clientWidth; p.style.left = Math.min(w - 112, Math.max(112, x * w)) + 'px'; p.firstChild.textContent = tc(x * long()); };
+  const peek = x => { const p = $('peek'); if (!shown?.look.strip) return; const s = stripOf(shown), n = shown.look.strip.n; p.hidden = false; p.style.backgroundImage = s.url && `url("${s.url}")`; frameAt(p, shown, Math.min(n - 1, Math.floor(x * n))); const w = rail.clientWidth; p.style.left = Math.min(w - 112, Math.max(112, x * w)) + 'px'; p.firstChild.textContent = tc(x * long()); };
   const seek = x => { drag.at = Math.min(long() - .05, x * long()); follow(); tick(); };
   rail.onpointermove = e => { const x = at(e); peek(x); if (drag) seek(x); };
   rail.onpointerdown = e => { if (!media) return; rail.setPointerCapture(e.pointerId); drag = { on: !media.paused }; media.pause(); const x = at(e); peek(x); seek(x); };
@@ -468,7 +468,7 @@
     else if (k === 'l' && media) nudge(5), media.play(); else if (k === 'j' && media) nudge(-5), media.play(); else if (k === 'm') $('mute').click(); else if (k === 'f') $('full').click(); else return;
     e.preventDefault();
   };
-  new ResizeObserver(() => { if (!view.hidden) cells(); }).observe(rail);
+  new ResizeObserver(() => { if (!view.hidden && $('cells').firstChild) cells(); }).observe(rail);
 
   /* ---------- Keys in the list, as in any file explorer ---------- */
   list.onkeydown = e => {
@@ -640,7 +640,7 @@
   addEventListener('dragleave', e => { if (files(e) && hover && !--hover) $('drop').hidden = true; });
   addEventListener('dragover', e => e.preventDefault());
   addEventListener('drop', e => { e.preventDefault(); hover = 0; $('drop').hidden = true; if (on && me && view.hidden && files(e)) drop([...e.dataTransfer.items].filter(i => i.kind === 'file')); });
-  addEventListener('beforeunload', e => { if (active && !going) e.preventDefault(); });
+  addEventListener('beforeunload', e => { if (saving || active && !going) e.preventDefault(); });
 
   /* ---------- News from the disk ---------- */
   let on = true, poll = null, heard = Date.now();
@@ -648,7 +648,7 @@
     if (!on) return; on = false; app.classList.add('off'); $('notice').hidden = false;
     $('notice').textContent = navigator.onLine === false ? 'You are offline. This page goes on by itself as soon as you are back.' : `${DISK.disk} cannot be reached right now. This page goes on by itself as soon as it is back.`; say();
   };
-  const back = () => { heard = Date.now(); if (on) return; on = true; app.classList.remove('off'); $('notice').hidden = true; line.again(); say(); route(); };
+  const back = () => { heard = Date.now(); if (on) return; on = true; app.classList.remove('off'); $('notice').hidden = true; loader.again(); say(); route(); };
   const renew = async dirs => {
     const loaded = dirs.filter(p => all.get(p)?.items), shownVer = shown?.ver;
     const got = await Promise.allSettled(loaded.map(p => load(p)));

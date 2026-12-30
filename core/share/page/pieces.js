@@ -1,35 +1,10 @@
 /* Where a browser has no worker (sw.js), a film cannot ask for its content over the direct line. On an iPhone every
-   browser inside another app is like that, Instagram's for instance. There the page brings the content itself and
-   hands it to the player: something small as a whole, a longer film a piece at a time, cut from the file as it lies
-   on the disk. Nobody can try all those browsers beforehand, so play also sees whether the film really runs. */
-window.Pieces = line => {
+   browser inside another app is like that, Instagram's for instance. There the page brings the content itself (load.js)
+   and hands it to the player: something small as a whole, a longer film a piece at a time, cut from the file as it
+   lies on the disk. Nobody can try all those browsers beforehand, so play also sees whether the film really runs. */
+window.Pieces = tools => {
   'use strict';
-  const PART = 4 << 20, SMALL = 2e6, MOST = 20e6, AHEAD = 30, PATIENCE = 12000, MS = window.ManagedMediaSource || window.MediaSource;
-  const fault = why => Object.assign(new Error(why), { why });
-  const join = parts => { const b = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; } return b; };
-
-  /* get brings bytes from..to of a file, and goes on where it was when the line breaks. */
-  const get = async (path, from, to, signal) => {
-    const out = []; let at = from, total = Infinity, kind = '', tries = 0;
-    while (at <= Math.min(to, total - 1)) {
-      if (!await line.ready(PATIENCE) || ++tries > 8) throw fault('line');
-      let good = false, status = 0; const was = at;
-      await line.go(path, {
-        signal, headers: { Range: `bytes=${at}-${Math.min(to, total - 1, at + PART - 1)}` },
-        head: r => { const h = new Headers(r.headers); status = r.status; good = status === 206; if (good) { total = +h.get('Content-Range').split('/')[1]; kind = h.get('Content-Type') || ''; } },
-        part: b => { if (good) { out.push(b); at += b.length; } },
-      }).catch(e => { if (signal.aborted) throw e; return new Promise(ok => setTimeout(ok, 200)); });
-      if (status && !good) throw fault('gone');
-      if (at > was) tries = 0;
-    }
-    return { b: join(out), total, kind };
-  };
-  /* whole returns an address for something small. a is its beginning, if somebody has that already. */
-  const whole = async (path, signal, most = MOST, a = null) => {
-    a ||= await get(path, 0, PART - 1, signal); if (a.total > most) throw fault('big');
-    const b = a.b.length < a.total && await get(path, a.b.length, a.total - 1, signal);
-    return URL.createObjectURL(new Blob(b ? [a.b, b.b] : [a.b], { type: a.kind }));
-  };
+  const { get, fault, join, MOST } = tools, SMALL = 2e6, AHEAD = 30, MS = window.ManagedMediaSource || window.MediaSource;
 
   /* ---------- Reading what a film says about itself (MP4 and QuickTime) ---------- */
   const name = (d, o) => String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3));
@@ -187,9 +162,10 @@ window.Pieces = line => {
       if (film_ && total > SMALL && MS) f = await film(path, mine.signal, first).catch(e => { if (mine.signal.aborted || e.why === 'line' || e.why === 'gone' || total > MOST) throw e.why ? e : fault('kind'); });
       if (f?.tracks.every(t => MS.isTypeSupported(t.type))) return feed(media, f, mine.signal, x => { there = x; set(); });
       if (total > MOST) throw fault(film_ && !MS ? 'old' : 'kind');
-      const url = await whole(path, mine.signal, MOST, first); mine.signal.addEventListener('abort', () => URL.revokeObjectURL(url)); media.src = url; set();
+      const { b, kind } = first, more = b.length < total && await get(path, b.length, total - 1, mine.signal), url = URL.createObjectURL(new Blob(more ? [b, more.b] : [b], { type: kind }));
+      mine.signal.addEventListener('abort', () => URL.revokeObjectURL(url)); media.src = url; set();
     })().catch(bad);
   });
 
-  return { play, whole };
+  return { play };
 };

@@ -190,22 +190,32 @@ folder of its own: it keeps its keys and its address in there.
 
 ## Straight to the box
 
-The relays cost money for every byte, so they only bring the page and introduce the two to
-each other. Everything else goes straight from the box to the visitor and back (WebRTC),
-wherever their networks allow it, for browsers and for our app. The page says which way it
+The relays cost money for every byte, so they only bring the page, introduce the two to each
+other and fill the time until the line is open. Everything else goes straight from the box to
+the visitor and back (WebRTC), wherever their networks allow it, for browsers and for our app. The page says which way it
 is: "direct" or "through the relay". The app writes it into its log. What is under way moves
 over when the line opens late, and back when it breaks.
 
 - `end.go` is what both ends have in common, `host.go` the box, `visit.go` and `keep.go` our
-  app, `page/direct.js` a browser. `page/sw.js`, a service worker, gives films, pictures and
-  downloads their content over the line, a piece at a time.
+  app, `page/direct.js` a browser.
+- `page/load.js` brings all that the page shows, plays or saves. Whoever adds something to the
+  page asks it for the content and need not think about how that gets there. There is one rule for
+  it, `way` in `page/direct.js`: over the line as soon as it is open. What is asked for before that
+  comes through the relay at once, about 2 MB on one visit. After those it waits for the line, at
+  most 2.5 seconds and only while the first try is under way or the line has just broken, and then
+  the relay goes on.
+- Where the browser has our service worker (`page/sw.js`), an ordinary address is enough: the
+  worker gives films, pictures and downloads their content by that rule, a piece at a time. Without
+  one the page brings it itself. A download takes the line if that is open when it begins. In
+  Safari the worker does not hear of downloads. There the page collects a file of up to 250 MB
+  (100 on a phone) and then hands it over; a larger one goes through the relay.
 - On an iPhone, a browser inside another app, such as Instagram's, has no service workers. There
-  `page/pieces.js` brings a film over the line and hands it to the player: a small one as a whole,
-  a longer one in pieces of a second or more, cut from the MP4 or QuickTime file as it lies on the
-  disk (H.264 and AAC; from iOS 17.1 on). It watches whether the film really runs. If there is no
-  line, or the film does not run, the page says "Open in Safari to play": inside an app, films,
-  sounds and downloads never come through the relay. Other browsers without a worker try the same
-  and take the relay after that. Tried with WebKit on Linux and Chromium, not on an iPhone.
+  `page/pieces.js` hands a film to the player: a small one as a whole, a longer one in pieces of a
+  second or more, cut from the MP4 or QuickTime file as it lies on the disk (H.264 and AAC; from
+  iOS 17.1 on). It watches whether the film really runs. If it does not, or if there is no line
+  eight seconds after those 2 MB, the page says "Open in Safari to play": inside an app the relay
+  never brings more than the beginning, and no downloads. Other browsers without a worker try the
+  same and take the relay after that. Tried with WebKit on Linux and Chromium, not on an iPhone.
 - The box waits at three ports ("doors"), because home routers and providers want opposite
   things. `waiting` opens the home's own routers with packets that end before the provider
   (it counts the routers) and lets the visitor speak first. `first` speaks at once, `second`

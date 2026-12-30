@@ -195,13 +195,16 @@ func (d *disk) writeFrom(p string, keep, at int, text string) (copy string) {
 func (d *disk) earlier(rel string, t time.Duration) {
 	d.t.Helper()
 	d.s.notes.mu.Lock()
-	defer d.s.notes.mu.Unlock()
 	x, ok := d.s.notes.m[rel]
+	if ok {
+		x.At -= t.Milliseconds()
+		d.s.notes.m[rel] = x
+	}
+	d.s.notes.mu.Unlock()
 	if !ok {
 		d.t.Fatalf("nobody has added %s", rel)
 	}
-	x.At -= t.Milliseconds()
-	d.s.notes.m[rel] = x
+	d.s.tell(filepath.Dir(rel)) // on a busy computer the box has looked at it before
 }
 
 func (d *disk) there(rel string) bool {

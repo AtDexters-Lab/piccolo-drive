@@ -1,16 +1,16 @@
 /* The direct line: this browser and the box speak to each other without the relay in between. The relay only
    carries the two short texts with which they find each other. core/direct/talk.go is the other end.
-   Whatever cannot go over the line goes through the relay, and the line is tried again. */
-window.DirectLine = (base, lookup, who, tell) => {
+   A page does not use this itself: load.js brings all that it shows. */
+window.DirectLine = (base, lookup, who, tell, strict) => {
   'use strict';
-  const LAST = 2 ** 31, MESSAGE = 60 << 10, WORKER = navigator.serviceWorker, all = new Map();
-  let pc = null, ch = null, on = false, next = 0, bad = 0, again = 0, rate = 5e5, pinged = 0, hopes = [], low = [], hopeless = !WORKER, soonest = true, until = 0, tried = 0;
+  const LAST = 2 ** 31, MESSAGE = 60 << 10, BRIDGE = 2e6, WORKER = navigator.serviceWorker, all = new Map();
+  let pc = null, ch = null, on = false, next = 0, bad = 0, again = 0, rate = 5e5, pinged = 0, hopes = [], low = [], hopeless = !WORKER, soonest = true, until = 0, tried = 0, spent = 0;
   const newID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
   const wake = some => some.splice(0).forEach(f => f());
 
   const set = yes => {
     if (on === yes) return; on = yes; wake(hopes); wake(low);
-    if (!yes) for (const x of [...all.values()]) x.fail(); // it comes the usual way
+    if (!yes) { until = Date.now() + 4000; for (const x of [...all.values()]) x.fail(); } // mostly it is back in a second
     tell();
   };
   const shut = my => {
@@ -115,40 +115,54 @@ window.DirectLine = (base, lookup, who, tell) => {
     try { ch.send(JSON.stringify({ i, m: method, p: path, h: headers, n: body?.byteLength || 0 })); if (body) bring(i, body).catch(() => {}); } catch (e) { over(); no(e); }
   });
 
+  /* usual asks for the same through the relay. So much of it way has counted already. */
+  const usual = async (path, { headers, signal, head, part, counted }) => {
+    let r; try { r = await fetch(base + path, { headers, signal, cache: 'no-store' }); } finally { count((r?.headers.get('Content-Length') || 0) - counted); }
+    head(r); for (const g = r.body?.getReader(); g;) { const { value, done } = await g.read(); if (done) return; part(value); }
+  };
+
+  /* way is the one rule for how the next bytes of a file come: by go, by usual, or not at all (null). On the relay every
+     byte costs money, on the line none does. But nobody knows how long the line will take, or whether it comes. So
+     until then the relay brings what is asked for, BRIDGE bytes on one visit. After that we wait for the line as long as
+     moment says, and then the relay goes on. Where it may not (strict, and no worker), we wait for ms. n is how much
+     somebody is about to ask for. It counts at once, because many things can be asked for in the same moment. */
+  const way = async (ms, n) => {
+    const no = strict && !WORKER?.controller, end = !no ? moment() : window.RTCPeerConnection ? Date.now() + ms : 0;
+    while (!on && spent + n > BRIDGE && Date.now() < end) await nap(end); // nobody else gets in between this and the count
+    if (on) return go; if (no && spent + n > BRIDGE) return null; spent += n; return usual;
+  };
+  const count = n => { spent += n; if (n < 0) wake(hopes); };
+  const nap = end => new Promise(ok => { hopes.push(ok); setTimeout(ok, end - Date.now()); }); // until something has changed
+  /* moment is how long to wait for a line that is about to open, or that has just broken. Where the first try did not
+     work, nobody waits for the next. */
+  const moment = () => Math.min(Date.now() + 2500, until);
+  const soon = async () => { for (const end = moment(); !on && Date.now() < end;) await nap(end); };
+  /* hands waits until it is clear who brings films: our worker, or the page if there is none. */
+  const hands = async ms => {
+    for (const end = Date.now() + ms; !hopeless && !WORKER.controller && Date.now() < end;) await nap(end);
+    hopeless = !WORKER?.controller; // the browser does not want it, so nobody waits for it again
+  };
+
   /* sw.js asks here for films, pictures and downloads, a piece at a time: about what the line carries in a second,
-     so that a jump in a film does not wait for what nobody wants any more. */
-  const serve = async ({ path, from, to }, port) => {
-    if (!on && !/\/[ts]\.jpg/.test(path)) await soon(2500);
-    if (!on) return port.postMessage({ no: true });
-    const c = new AbortController(), size = Math.min(4 << 20, Math.max(256 << 10, rate)), t = performance.now(); let n = 0;
-    port.onmessage = () => c.abort();
+     so that a jump in a film does not wait for what nobody wants any more. What comes through the relay it gets itself,
+     most bytes at a time. n of them have been counted here. (An older worker knows nothing of that.) */
+  const serve = async ({ path, from, to, most = 0 }, port) => {
     if (Date.now() - pinged > 15000) { pinged = Date.now(); WORKER.controller?.postMessage('stay awake'); }
+    const n = Math.min(most, to - from + 1); if (await way(0, n) !== go) return port.postMessage({ no: who(), n });
+    const c = new AbortController(), size = Math.min(4 << 20, Math.max(256 << 10, rate)), t = performance.now(); let got = 0;
+    port.onmessage = () => c.abort();
     try {
-      await go(path, { headers: { Range: `bytes=${from}-${Math.min(to, from + Math.floor(size) - 1)}` }, signal: c.signal, head: r => port.postMessage({ status: r.status, headers: r.headers }), part: b => { n += b.length; port.postMessage(b, [b.buffer]); } });
-      port.postMessage({ end: true }); if (n > 1e5) rate = .5 * rate + .5 * n / (performance.now() - t) * 1000;
-    } catch { port.postMessage({ no: true }); }
+      await go(path, { headers: { ...who(), Range: `bytes=${from}-${Math.min(to, from + Math.floor(size) - 1)}` }, signal: c.signal, head: r => port.postMessage({ status: r.status, headers: r.headers }), part: b => { got += b.length; port.postMessage(b, [b.buffer]); } });
+      port.postMessage({ end: true }); if (got > 1e5) rate = .5 * rate + .5 * got / (performance.now() - t) * 1000;
+    } catch { port.postMessage({ no: who() }); }
   };
-  /* soon waits a moment for a line that is about to open, and for the worker. Where the first try did not work,
-     nobody waits for the next one, and nobody waits at all where films cannot use the line. */
-  const soon = async ms => {
-    if (hopeless && !WORKER?.controller) return;
-    const end = Date.now() + ms, left = to => new Promise(ok => { hopes.push(ok); setTimeout(ok, to - Date.now()); });
-    for (;;) {
-      const to = on ? hopeless || WORKER.controller ? 0 : end : Math.min(end, until); if (Date.now() >= to) break;
-      await left(to);
-    }
-    if (on && !WORKER?.controller) hopeless = true; // the browser does not want it, so nobody waits for it again
-  };
-  /* ready says whether there is a line, and waits so long for one. */
-  const ready = async ms => { for (const end = window.RTCPeerConnection ? Date.now() + ms : 0; !on && Date.now() < end;) await new Promise(ok => { hopes.push(ok); setTimeout(ok, end - Date.now()); }); return on; };
-  if (lookup?.length && WORKER) {
-    WORKER.register(base + 'sw.js', { scope: base.slice(0, -1) }).catch(() => hopeless = true);
-    WORKER.oncontrollerchange = () => wake(hopes); WORKER.onmessage = e => serve(e.data, e.ports[0]);
+  if (WORKER) {
+    if (lookup?.length) WORKER.register(base + 'sw.js', { scope: base.slice(0, -1) }).catch(() => { hopeless = true; wake(hopes); });
+    WORKER.oncontrollerchange = () => wake(hopes); WORKER.onmessage = ({ data, ports }) => 'spent' in data ? count(data.spent) : serve(data, ports[0]);
   }
   const retry = () => { if (!pc) { bad = 0; open(); } };
   addEventListener('online', () => { tried = 0; retry(); }); document.addEventListener('visibilitychange', () => document.hidden || retry());
   addEventListener('pagehide', () => pc?.close()); addEventListener('pageshow', e => { if (e.persisted && pc) shut(pc); });
   open();
-  /* alone: here is no worker, and there will be none. Then the page brings films itself (pieces.js). */
-  return { go, soon, ready, again: retry, get on() { return on; }, get worker() { return on && !!WORKER?.controller; }, get alone() { return !!lookup?.length && hopeless && !WORKER?.controller; } };
+  return { go, way, soon, hands, again: retry, get on() { return on; }, get worker() { return !!WORKER?.controller; } };
 };
