@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -459,6 +460,36 @@ func TestPublicRemembers(t *testing.T) {
 	leave()
 	if p.all["a lot"] == nil || p.all["a little"] != nil || p.all["nothing"] != nil {
 		t.Errorf("%v", p.all)
+	}
+}
+
+// What a browser says about itself comes into the log only in words that we know.
+func TestPublicTold(t *testing.T) {
+	d := newDisk(t)
+	told := func(q string) (int, string) {
+		var b strings.Builder
+		log.SetOutput(&b)
+		resp, _ := d.open("GET", "/d/key/v1/told?"+q, nil)
+		log.SetOutput(os.Stderr)
+		return resp.StatusCode, b.String()
+	}
+	if code, b := told("how=plays"); code != 400 || b != "" {
+		t.Errorf("a link for work: %d %q", code, b)
+	}
+	d.public()
+	for q, want := range map[string]string{
+		"how=plays&inside=1":          "inside an app on an iPhone: plays\n",
+		"how=stuck&inside=0":          "elsewhere: stuck\n",
+		"how=line&inside=%0Aanything": "elsewhere: line\n",
+	} {
+		if code, b := told(q); code != 200 || !strings.HasSuffix(b, "a film in a browser without a worker, "+want) || strings.Count(b, "\n") != 1 {
+			t.Errorf("%s: %d %q", q, code, b)
+		}
+	}
+	for _, q := range []string{"", "how=", "how=it+is+me", "how=plays%0Aline", "how=line%0A"} {
+		if code, b := told(q); code != 400 || b != "" {
+			t.Errorf("%s: %d %q", q, code, b)
+		}
 	}
 }
 

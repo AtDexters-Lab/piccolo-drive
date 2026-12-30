@@ -179,6 +179,8 @@ save there, and can never send it.
 - Traffic through our relays costs money. All visitors together can get 5 GB that way at once and
   5 GB a day after that, and one of them 1 GB and 500 MB. Whoever has used that up gets so little
   that films stop and our app reports an error, until the next day.
+- How a film went in a browser without a worker (see below) is a line in the log: `plays`, or why
+  not. We cannot try all those browsers. It does not say who the visitor was.
 - Straight to the box there is only the usual way (see below). Many ports at a time would fill the
   tables of the routers there, and people who work on the disk need those. So visitors behind two
   routers, or whose provider changes ports, come through a relay.
@@ -197,6 +199,13 @@ over when the line opens late, and back when it breaks.
 - `end.go` is what both ends have in common, `host.go` the box, `visit.go` and `keep.go` our
   app, `page/direct.js` a browser. `page/sw.js`, a service worker, gives films, pictures and
   downloads their content over the line, a piece at a time.
+- On an iPhone, a browser inside another app, such as Instagram's, has no service workers. There
+  `page/pieces.js` brings a film over the line and hands it to the player: a small one as a whole,
+  a longer one in pieces of a second or more, cut from the MP4 or QuickTime file as it lies on the
+  disk (H.264 and AAC; from iOS 17.1 on). It watches whether the film really runs. If there is no
+  line, or the film does not run, the page says "Open in Safari to play": inside an app, films,
+  sounds and downloads never come through the relay. Other browsers without a worker try the same
+  and take the relay after that. Tried with WebKit on Linux and Chromium, not on an iPhone.
 - The box waits at three ports ("doors"), because home routers and providers want opposite
   things. `waiting` opens the home's own routers with packets that end before the provider
   (it counts the routers) and lets the visitor speak first. `first` speaks at once, `second`

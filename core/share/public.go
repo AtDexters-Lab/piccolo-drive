@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AtDexters-Lab/piccolo-drive/core/direct"
+	"github.com/AtDexters-Lab/piccolo-drive/core/wire"
 )
 
 // Public is for a link that everybody can have, such as one on a website. All
@@ -347,3 +349,22 @@ func (s *Server) getOpen(who person, w http.ResponseWriter, r *http.Request) err
 	}{why == "", why})
 	return nil
 }
+
+// getTold notes whether a film plays in a browser without a worker, such as the
+// one inside Instagram on an iPhone (page/pieces.js). We cannot try them all, so
+// this is how we hear of it. It does not say who the visitor is.
+func (s *Server) getTold(who person, w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	if s.Public == nil || !endings.MatchString(q.Get("how")) {
+		return refuse(wire.Bad, "nobody asks for that")
+	}
+	where := "elsewhere"
+	if q.Get("inside") == "1" {
+		where = "inside an app on an iPhone"
+	}
+	log.Printf("a film in a browser without a worker, %s: %s", where, q.Get("how"))
+	send(w, r, http.StatusOK, struct{}{})
+	return nil
+}
+
+var endings = regexp.MustCompile(`^(plays|line|gone|big|kind|old|refused|stuck|broken)$`)

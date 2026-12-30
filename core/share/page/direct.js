@@ -139,6 +139,8 @@ window.DirectLine = (base, lookup, who, tell) => {
     }
     if (on && !WORKER?.controller) hopeless = true; // the browser does not want it, so nobody waits for it again
   };
+  /* ready says whether there is a line, and waits so long for one. */
+  const ready = async ms => { for (const end = window.RTCPeerConnection ? Date.now() + ms : 0; !on && Date.now() < end;) await new Promise(ok => { hopes.push(ok); setTimeout(ok, end - Date.now()); }); return on; };
   if (lookup?.length && WORKER) {
     WORKER.register(base + 'sw.js', { scope: base.slice(0, -1) }).catch(() => hopeless = true);
     WORKER.oncontrollerchange = () => wake(hopes); WORKER.onmessage = e => serve(e.data, e.ports[0]);
@@ -147,5 +149,6 @@ window.DirectLine = (base, lookup, who, tell) => {
   addEventListener('online', () => { tried = 0; retry(); }); document.addEventListener('visibilitychange', () => document.hidden || retry());
   addEventListener('pagehide', () => pc?.close()); addEventListener('pageshow', e => { if (e.persisted && pc) shut(pc); });
   open();
-  return { go, soon, again: retry, get on() { return on; }, get worker() { return on && !!WORKER?.controller; } };
+  /* alone: here is no worker, and there will be none. Then the page brings films itself (pieces.js). */
+  return { go, soon, ready, again: retry, get on() { return on; }, get worker() { return on && !!WORKER?.controller; }, get alone() { return !!lookup?.length && hopeless && !WORKER?.controller; } };
 };

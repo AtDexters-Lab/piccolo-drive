@@ -103,7 +103,7 @@ func TestPage(t *testing.T) {
 	}
 	// Its parts are kept for good, in this version only.
 	_, at := assets()
-	for file, kind := range map[string]string{"page.js": "text/javascript", "direct.js": "text/javascript", "page.css": "text/css", "icon.svg": "image/svg+xml", "outfit.woff2": "font/woff2"} {
+	for file, kind := range map[string]string{"page.js": "text/javascript", "direct.js": "text/javascript", "pieces.js": "text/javascript", "page.css": "text/css", "icon.svg": "image/svg+xml", "outfit.woff2": "font/woff2"} {
 		resp, _ := d.open("GET", at+"/"+file, nil, "Accept-Encoding", "gzip")
 		if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), kind) || !strings.Contains(resp.Header.Get("Cache-Control"), "immutable") {
 			t.Errorf("%s: %d %v", file, resp.StatusCode, resp.Header)

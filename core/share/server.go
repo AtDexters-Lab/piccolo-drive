@@ -268,6 +268,7 @@ func (s *Server) inner() *http.ServeMux {
 	})
 	on("GET /sw.js", s.getWorker)
 	on("PUT /v1/direct/{id}", s.putDirect)
+	on("GET /v1/told", s.getTold)
 	return m
 }
 
