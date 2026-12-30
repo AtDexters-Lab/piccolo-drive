@@ -442,7 +442,8 @@
   // Behind the film that somebody new sees first is all of the project, and not only the folder with that film.
   const leave = () => { if (pushed && !shown?.gone) { pushed = false; history.back(); } else swap(!been && shown?.path === DISK.first ? start : here); };
   const step = d => { const f = view.files, k = f[f.indexOf(shown) + d]; if (k) swap(k); };
-  for (const a of document.querySelectorAll('.about')) a.hidden = WHOLE === Infinity;
+  // A link gets passed on. So one line says what it was shared with: in a film beside the button that opens the disk, and in the folders of a link only for looking. Whoever has given a name works here and knows.
+  for (const p of document.querySelectorAll('.about')) { p.hidden = !LOOK && p.parentNode === $('sheet'); if (WHOLE < Infinity) p.querySelector('a').search = '?utm_source=demo'; }
   $('vopen').textContent = `Open ${DISK.disk}`; $('vback').onclick = $('vopen').onclick = leave; $('vprev').onclick = () => step(-1); $('vnext').onclick = () => step(1); $('pp').onclick = toggle;
   $('vfinder').onclick = useBox; $('vget').onclick = () => {
     const n = shown, r = $('vget').getBoundingClientRect(); if (!n.look.small || n.size > WHOLE) return get(n, n.size > WHOLE);

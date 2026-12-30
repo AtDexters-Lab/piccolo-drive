@@ -143,6 +143,12 @@ cookies, and nothing on the page comes from anywhere else.
 With `piccolo-share -first FILE` somebody new sees that film before anything else, and is
 asked for a name only on the way to the folders.
 
+One line tells those who get a link what it was shared with: "Shared from Raj's disk with Piccolo
+Drive Pro" (`.about` in `page/page.html`). It stands beside the button that opens the disk, and with
+a link for looking (below) also under the files. Whoever has given a name works on the disk and does
+not see it. It leads to our website, which does not learn where somebody comes from, only
+`utm_source=shared`, or `demo` from a public disk.
+
 On a Windows computer "Open in File Explorer" starts our app with the link. With
 `piccolo-share -app URL` the page also offers the app: when nothing has opened after 2.5
 seconds, it shows how to install it. The link is in the clipboard by then, where the app
@@ -170,8 +176,6 @@ save there, and can never send it.
 - While 8 of them are reading, too little is left for the relays (see below), or that service is at
   work, whoever opens the page gets one that says so. A website can ask before it shows the link:
   `GET /d/KEY/open` answers `{"open":true}`, or `false` with `"why":"full"` or `"busy"`.
-- The page shows a small link to where one gets such a disk, `.about` in `page/page.html`. No other
-  link shows it.
 - With an empty file `.piccolo/closed` in the folder the answer is `false` with `"closed"`, and the
   link itself works all the same. So you can try it before others see it, or take it off a website
   without touching that.
