@@ -124,12 +124,14 @@ window.DirectLine = (base, lookup, who, tell, strict) => {
   /* way is the one rule for how the next bytes of a file come: by go, by usual, or not at all (null). On the relay every
      byte costs money, on the line none does. But nobody knows how long the line will take, or whether it comes. So
      until then the relay brings what is asked for, BRIDGE bytes on one visit. After that we wait for the line as long as
-     moment says, and then the relay goes on. Where it may not (strict, and no worker), we wait for ms. n is how much
-     somebody is about to ask for. It counts at once, because many things can be asked for in the same moment. */
+     moment says, and then the relay goes on. Where there is no worker it may stop at strict bytes: then only the line
+     can bring more, and we wait for it for ms. n is how much somebody is about to ask for. It counts at once, because
+     many things can be asked for in the same moment. */
   const way = async (ms, n) => {
-    const no = strict && !WORKER?.controller, end = !no ? moment() : window.RTCPeerConnection ? Date.now() + ms : 0;
-    while (!on && spent + n > BRIDGE && Date.now() < end) await nap(end); // nobody else gets in between this and the count
-    if (on) return go; if (no && spent + n > BRIDGE) return null; spent += n; return usual;
+    const most = !WORKER?.controller && strict || Infinity, soon = moment(), late = window.RTCPeerConnection ? Date.now() + ms : 0;
+    const end = () => spent + n > most ? late : spent + n > BRIDGE ? soon : 0;
+    while (!on && Date.now() < end()) await nap(end()); // nobody else gets in between this and the count
+    if (on) return go; if (spent + n > most) return null; spent += n; return usual;
   };
   const count = n => { spent += n; if (n < 0) wake(hopes); };
   const nap = end => new Promise(ok => { hopes.push(ok); setTimeout(ok, end - Date.now()); }); // until something has changed

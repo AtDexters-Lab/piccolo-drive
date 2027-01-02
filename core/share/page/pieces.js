@@ -119,6 +119,7 @@ window.Pieces = tools => {
       for (let k = i; k <= i + (media.readyState < 3 ? 0 : 2) && f.pieces[k]?.t <= media.currentTime + AHEAD; k++) if (!way.has(k)) { const c = new AbortController(), p = f.bring(k, c.signal); p.catch(() => {}); way.set(k, { c, p }); }
       return way.get(i)?.p;
     };
+    const nap = () => new Promise(ok => { wake = ok; setTimeout(ok, 1000); });
     signal.addEventListener('abort', () => { for (const i of [...way.keys()]) stop(i); URL.revokeObjectURL(url); wake(); });
     on(media, 'seeking', () => { jump(); wake(); }); on(media, 'timeupdate', () => wake()); on(ms, 'startstreaming', () => wake());
     const open = new Promise(ok => on(ms, 'sourceopen', ok));
@@ -131,9 +132,13 @@ window.Pieces = tools => {
       if (hole || i === last && end > t) i = last + 1;
       if (i >= f.pieces.length || f.pieces[i].t > t + AHEAD || ms.streaming === false && end - t > 5) {
         if (i >= f.pieces.length && ms.readyState === 'open') ms.endOfStream();
-        await new Promise(ok => { wake = ok; setTimeout(ok, 1000); }); continue;
+        await nap(); continue;
       }
-      const data = await Promise.race([want(i), new Promise(ok => { jump = ok; })]); if (!data || signal.aborted) continue;
+      let data; try { data = await Promise.race([want(i), new Promise(ok => { jump = ok; })]); } catch (e) {
+        const now = media.currentTime; if (e.why !== 'line' || have(now) - now < 1) throw e;
+        stop(i); await nap(); continue; // what is here can still be watched, and the line may come meanwhile
+      }
+      if (!data || signal.aborted) continue;
       const no = (await Promise.allSettled(data.map((d, k) => d && add(to[k], d)))).find(r => r.reason)?.reason;
       if (no) { // it has room only for so much: for what is watched now
         if (no.name !== 'QuotaExceededError') throw no;

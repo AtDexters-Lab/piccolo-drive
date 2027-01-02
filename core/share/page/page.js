@@ -93,7 +93,7 @@
      A film that cannot come directly there does not come through our relay instead, because that costs money and
      Safari is one step away. Only Safari itself calls itself both Version and Safari. */
   const AGENT = navigator.userAgent, INSIDE = (/iP(hone|ad|od)/.test(AGENT) || /Mac/.test(AGENT) && navigator.maxTouchPoints > 1) && !/Version\/.*Safari\//.test(AGENT);
-  const loader = Loader(BASE, DISK.lookup, who, () => say(), INSIDE);
+  const loader = Loader(BASE, DISK.lookup, who, () => say(), INSIDE && (WHOLE < Infinity ? 25e6 : 2e6)); // on a public link most of a minute of film
   const HOW = 'Tap ⋯ in the corner of this window and open the page in your browser. Or copy the link and paste it in Safari.';
   /* We cannot try all of these browsers. So the box of a link for everybody notes how it went, and nothing about who it was. */
   const report = how => WHOLE < Infinity && ask('GET', 'told', { how, inside: INSIDE ? 1 : 0 }).catch(() => {});

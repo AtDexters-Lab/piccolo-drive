@@ -3,11 +3,11 @@
    there is one, or if none comes.
    Where the browser has our worker (sw.js), an ordinary address is enough, because the worker brings what is behind it
    by the same rule. Where there is none, as in every browser inside another app on an iPhone, or none yet, the page
-   brings it itself. There strict says that the relay may do no more than bridge the time until the line is open. */
+   brings it itself. There strict says how many bytes the relay may bring on one visit, if there is a limit. */
 window.Loader = (base, lookup, who, tell, strict) => {
   'use strict';
   const PART = 4 << 20, BRIDGED = 1 << 20, FIRST = 64 << 10, MOST = 20e6, HELD = 60e6, SAVED = navigator.maxTouchPoints > 1 ? 100e6 : 250e6, PATIENCE = 8000, SAFARI = /^((?!chrom|android).)*safari/i.test(navigator.userAgent);
-  const line = DirectLine(base, lookup, who, tell, strict && !!lookup?.length), own = src => !!lookup?.length && !line.worker && src.startsWith(base);
+  const line = DirectLine(base, lookup, who, tell, lookup?.length ? strict : 0), own = src => !!lookup?.length && !line.worker && src.startsWith(base);
   const fault = why => Object.assign(new Error(why), { why }), rest = ms => new Promise(ok => setTimeout(ok, ms));
   const join = parts => { const b = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; } return b; };
 

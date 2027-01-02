@@ -218,10 +218,12 @@ over when the line opens late, and back when it breaks.
 - On an iPhone, a browser inside another app, such as Instagram's, has no service workers. There
   `page/pieces.js` hands a film to the player: a small one as a whole, a longer one in pieces of a
   second or more, cut from the MP4 or QuickTime file as it lies on the disk (H.264 and AAC; from
-  iOS 17.1 on). It watches whether the film really runs. If it does not, or if there is no line
-  eight seconds after those 2 MB, the page says "Open in Safari to play": inside an app the relay
-  never brings more than the beginning, and no downloads. Other browsers without a worker try the
-  same and take the relay after that. Tried with WebKit on Linux and Chromium, not on an iPhone.
+  iOS 17.1 on). Inside an app the relay brings only the beginning, those 2 MB, or 25 MB on a
+  public link, which is most of a minute of a small copy, and no downloads. Without a line the
+  film runs to the end of that, and then the page says "Open in Safari to play". It says so too
+  when it sees that a film does not really run. Other browsers without a worker try the same and
+  take the relay after that. Tried with WebKit on Linux and Chromium; on real iPhones we know only
+  from visits to our public disk that films start.
 - The box waits at three ports ("doors"), because home routers and providers want opposite
   things. `waiting` opens the home's own routers with packets that end before the provider
   (it counts the routers) and lets the visitor speak first. `first` speaks at once, `second`
